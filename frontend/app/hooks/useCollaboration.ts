@@ -1,0 +1,79 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { io, Socket } from "socket.io-client";
+
+type Collaborator = {
+  userId: string;
+  username: string;
+};
+
+export function useCollaboration(projectId: string | null, username: string) {
+  const [socket, setSocket] = useState<Socket | null>(null);
+  const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
+  const [connected, setConnected] = useState(false);
+  const [projectJoined, setProjectJoined] = useState(false);
+
+  useEffect(() => {
+    if (!projectId) return;
+
+    const newSocket = io("http://localhost:5000", {
+      autoConnect: true,
+    });
+
+    setSocket(newSocket);
+
+    newSocket.on("connect", () => {
+      setConnected(true);
+      setProjectJoined(false);
+
+      newSocket.emit("join-project", {
+        projectId,
+        username,
+      });
+    });
+
+    newSocket.on("disconnect", () => {
+      setConnected(false);
+      setProjectJoined(false);
+    });
+
+    newSocket.on("project-members", (members: Collaborator[]) => {
+      setCollaborators(members);
+      setProjectJoined(true);
+    });
+
+    newSocket.on("user-joined", (user: Collaborator) => {
+      setCollaborators((previous) => {
+        const exists = previous.some((member) => member.userId === user.userId);
+
+        return exists ? previous : [...previous, user];
+      });
+    });
+
+    newSocket.on("user-left", (user: Collaborator) => {
+      setCollaborators((previous) =>
+        previous.filter((member) => member.userId !== user.userId),
+      );
+    });
+
+    return () => {
+      newSocket.emit("leave-project");
+      newSocket.disconnect();
+      setSocket(null);
+      setCollaborators([]);
+      setConnected(false);
+    };
+  }, [projectId, username]);
+
+  
+
+  return {
+    socket,
+    collaborators,
+    connected,
+    projectJoined,
+  };
+  
+}
+
