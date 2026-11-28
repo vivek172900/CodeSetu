@@ -2,6 +2,7 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import codeRoutes from "./routes/code.routes";
+import fileRoutes from "./routes/file.routes";
 import projectRoutes from "./routes/project.routes";
 import { createServer } from "http";
 import { initializeSocket } from "./services/socket.service";
@@ -28,6 +29,7 @@ app.get("/", (_req, res) => {
 
 app.use("/api/code", codeRoutes);
 app.use("/api/projects", projectRoutes);
+app.use("/api/projects", fileRoutes);
 
 async function startServer() {
   try {

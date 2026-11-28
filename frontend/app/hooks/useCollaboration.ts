@@ -8,11 +8,19 @@ type Collaborator = {
   username: string;
 };
 
+type FileSaveStatus = {
+  fileId: string;
+  status: "saving" | "saved" | "failed";
+};
+
 export function useCollaboration(projectId: string | null, username: string) {
   const [socket, setSocket] = useState<Socket | null>(null);
   const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
   const [connected, setConnected] = useState(false);
   const [projectJoined, setProjectJoined] = useState(false);
+  const [fileSaveStatus, setFileSaveStatus] = useState<FileSaveStatus | null>(
+    null,
+  );
 
   useEffect(() => {
     if (!projectId) return;
@@ -45,6 +53,18 @@ export function useCollaboration(projectId: string | null, username: string) {
       setProjectJoined(true);
     });
 
+    newSocket.on(
+      "save-status",
+      (data: { projectId: string; fileId: string; status: FileSaveStatus["status"] }) => {
+        if (data.projectId !== projectId) return;
+
+        setFileSaveStatus({
+          fileId: data.fileId,
+          status: data.status,
+        });
+      },
+    );
+
     newSocket.on("user-joined", (user: Collaborator) => {
       setCollaborators((previous) => {
         const exists = previous.some((member) => member.userId === user.userId);
@@ -64,6 +84,7 @@ export function useCollaboration(projectId: string | null, username: string) {
       newSocket.disconnect();
       setCollaborators([]);
       setConnected(false);
+      setFileSaveStatus(null);
     };
   }, [projectId, username]);
 
@@ -74,6 +95,7 @@ export function useCollaboration(projectId: string | null, username: string) {
     collaborators,
     connected,
     projectJoined,
+    fileSaveStatus,
   };
   
 }

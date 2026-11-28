@@ -6,6 +6,8 @@ export interface IProjectFile {
   name: string;
   language: string;
   content: string;
+  type: "file" | "folder";
+  parentId: Types.ObjectId | null;
 }
 
 export interface IProject extends Document {
@@ -23,11 +25,21 @@ const projectFileSchema = new Schema<IProjectFile>(
     },
     language: {
       type: String,
-      required: true,
+      default: "plaintext",
     },
     content: {
       type: String,
       default: "",
+    },
+    type: {
+      type: String,
+      enum: ["file", "folder"],
+      default: "file",
+      required: true,
+    },
+    parentId: {
+      type: Schema.Types.ObjectId,
+      default: null,
     },
   },
   { _id: true }

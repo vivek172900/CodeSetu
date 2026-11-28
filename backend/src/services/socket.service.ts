@@ -5,6 +5,80 @@ import Project from "../models/Project";
 
 const documents = new Map<string, Y.Doc>();
 const initializing = new Map<string, Promise<Y.Doc>>();
+const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const saveQueues = new Map<string, Promise<void>>();
+const saveVersions = new Map<string, number>();
+
+function emitSaveStatus(
+  io: Server,
+  projectId: string,
+  fileId: string,
+  status: "saving" | "saved" | "failed",
+) {
+  io.to(`project:${projectId}`).emit("save-status", {
+    projectId,
+    fileId,
+    status,
+  });
+}
+
+function scheduleDocumentSave(
+  io: Server,
+  projectId: string,
+  fileId: string,
+  doc: Y.Doc,
+) {
+  const key = `${projectId}:${fileId}`;
+  const version = (saveVersions.get(key) ?? 0) + 1;
+  saveVersions.set(key, version);
+
+  emitSaveStatus(io, projectId, fileId, "saving");
+
+  const currentTimer = saveTimers.get(key);
+  if (currentTimer) clearTimeout(currentTimer);
+
+  const timer = setTimeout(() => {
+    saveTimers.delete(key);
+
+    const previousSave = saveQueues.get(key) ?? Promise.resolve();
+    const save = previousSave
+      .catch(() => undefined)
+      .then(async () => {
+        const content = doc.getText(fileId).toString();
+        const result = await Project.updateOne(
+          { _id: projectId, "files._id": fileId },
+          { $set: { "files.$.content": content } },
+          { runValidators: true },
+        );
+
+        if (result.matchedCount === 0) {
+          throw new Error(
+            `Project ${projectId} or file ${fileId} was not found`,
+          );
+        }
+
+        if (saveVersions.get(key) === version) {
+          emitSaveStatus(io, projectId, fileId, "saved");
+        }
+      })
+      .catch((error: unknown) => {
+        console.error(`Failed to auto-save project file ${fileId}:`, error);
+
+        if (saveVersions.get(key) === version) {
+          emitSaveStatus(io, projectId, fileId, "failed");
+        }
+      });
+
+    saveQueues.set(key, save);
+    void save.finally(() => {
+      if (saveQueues.get(key) === save) {
+        saveQueues.delete(key);
+      }
+    });
+  }, 1200);
+
+  saveTimers.set(key, timer);
+}
 
 async function getDocument(projectId: string, fileId: string): Promise<Y.Doc> {
   const key = `${projectId}:${fileId}`;
@@ -118,6 +192,7 @@ export function initializeSocket(server: HttpServer) {
           const doc = await getDocument(projectId, fileId);
 
           Y.applyUpdate(doc, new Uint8Array(update));
+          scheduleDocumentSave(io, projectId, fileId, doc);
 
           socket.to(`project:${projectId}`).emit("yjs-update", {
             fileId,
@@ -126,6 +201,92 @@ export function initializeSocket(server: HttpServer) {
         } catch (error) {
           console.error("Failed to apply Yjs update:", error);
         }
+      },
+    );
+
+    const relayAwarenessUpdate = (data: {
+      projectId: string;
+      fileId: string;
+      update: number[];
+    }) => {
+      const { projectId, fileId, update } = data;
+
+      if (
+        projectId !== socket.data.projectId ||
+        !fileId ||
+        !Array.isArray(update)
+      ) {
+        return;
+      }
+
+      socket.to(`project:${projectId}`).emit("cursor-awareness", {
+        fileId,
+        update,
+      });
+    };
+
+    socket.on("cursor-awareness", relayAwarenessUpdate);
+    socket.on("awareness-update", relayAwarenessUpdate);
+
+    socket.on(
+      "awareness-request",
+      (data: { projectId: string; fileId: string }) => {
+        const { projectId, fileId } = data;
+
+        if (projectId !== socket.data.projectId || !fileId) {
+          return;
+        }
+
+        socket.to(`project:${projectId}`).emit("awareness-request", {
+          fileId,
+        });
+      },
+    );
+
+    socket.on(
+      "file-created",
+      (data: { projectId: string; item: unknown }) => {
+        if (
+          data.projectId !== socket.data.projectId ||
+          !data.item ||
+          typeof data.item !== "object"
+        ) {
+          return;
+        }
+
+        socket.to(`project:${data.projectId}`).emit("file-created", data.item);
+      },
+    );
+
+    socket.on(
+      "file-renamed",
+      (data: { projectId: string; item: unknown }) => {
+        if (
+          data.projectId !== socket.data.projectId ||
+          !data.item ||
+          typeof data.item !== "object"
+        ) {
+          return;
+        }
+
+        socket.to(`project:${data.projectId}`).emit("file-renamed", data.item);
+      },
+    );
+
+    socket.on(
+      "file-deleted",
+      (data: { projectId: string; deletedIds: string[] }) => {
+        if (
+          data.projectId !== socket.data.projectId ||
+          !Array.isArray(data.deletedIds) ||
+          !data.deletedIds.every((id) => typeof id === "string")
+        ) {
+          return;
+        }
+
+        socket
+          .to(`project:${data.projectId}`)
+          .emit("file-deleted", data.deletedIds);
       },
     );
 
