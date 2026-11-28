@@ -21,9 +21,8 @@ export function useCollaboration(projectId: string | null, username: string) {
       autoConnect: true,
     });
 
-    setSocket(newSocket);
-
     newSocket.on("connect", () => {
+      setSocket(newSocket);
       setConnected(true);
       setProjectJoined(false);
 
@@ -34,6 +33,9 @@ export function useCollaboration(projectId: string | null, username: string) {
     });
 
     newSocket.on("disconnect", () => {
+      setSocket((currentSocket) =>
+        currentSocket === newSocket ? null : currentSocket,
+      );
       setConnected(false);
       setProjectJoined(false);
     });
@@ -60,7 +62,6 @@ export function useCollaboration(projectId: string | null, username: string) {
     return () => {
       newSocket.emit("leave-project");
       newSocket.disconnect();
-      setSocket(null);
       setCollaborators([]);
       setConnected(false);
     };
@@ -76,4 +77,3 @@ export function useCollaboration(projectId: string | null, username: string) {
   };
   
 }
-

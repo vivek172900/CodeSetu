@@ -347,12 +347,18 @@ export default function CodeEditor() {
   }, []);
 
   useEffect(() => {
-    if (!projectId || !socket || !projectJoined || !activeFile || !monacoEditor) {
+    if (
+      !projectId ||
+      !socket ||
+      !projectJoined ||
+      !activeFileId ||
+      !monacoEditor
+    ) {
       return;
     }
 
     const doc = new Y.Doc();
-    const sharedText = doc.getText(activeFile.id);
+    const sharedText = doc.getText(activeFileId);
     const model = monacoEditor.getModel();
     const awareness = new Awareness(doc);
 
@@ -365,15 +371,9 @@ export default function CodeEditor() {
     let isSynced = false;
 
     const handleSync = (data: { fileId: string; update: Uint8Array }) => {
-      if (data.fileId !== activeFile.id) return;
+      if (data.fileId !== activeFileId) return;
 
-      // Apply server state without echoing it back
       Y.applyUpdate(doc, new Uint8Array(data.update), "remote");
-
-      // Initialize an empty shared document from saved file content
-      // if (sharedText.length === 0 && activeFile.content) {
-      //   sharedText.insert(0, activeFile.content);
-      // }
 
       binding = new MonacoBinding(
         sharedText,
@@ -389,7 +389,7 @@ export default function CodeEditor() {
       fileId: string;
       update: Uint8Array;
     }) => {
-      if (data.fileId !== activeFile.id) return;
+      if (data.fileId !== activeFileId) return;
 
       Y.applyUpdate(doc, new Uint8Array(data.update), "remote");
     };
@@ -399,7 +399,7 @@ export default function CodeEditor() {
 
       socket.emit("yjs-update", {
         projectId,
-        fileId: activeFile.id,
+        fileId: activeFileId,
         update,
       });
     };
@@ -411,7 +411,7 @@ export default function CodeEditor() {
 
     socket.emit("yjs-sync-request", {
       projectId,
-      fileId: activeFile.id,
+      fileId: activeFileId,
     });
 
     return () => {
@@ -424,7 +424,7 @@ export default function CodeEditor() {
       doc.destroy();
       awareness.destroy();
     };
-  }, [projectId, socket, projectJoined, activeFile?.id, monacoEditor]);
+  }, [projectId, socket, projectJoined, activeFileId, monacoEditor]);
 
   return (
     <div className="flex h-screen flex-col bg-[#0f1117] text-white">
