@@ -7,6 +7,7 @@ import {
   SESSION_COOKIE_NAME,
   verifySessionToken,
 } from "./authToken.service";
+import { registerInterviewSocket } from "../socket/interviewSocket";
 
 const documents = new Map<string, Y.Doc>();
 const initializing = new Map<string, Promise<Y.Doc>>();
@@ -143,6 +144,8 @@ export function initializeSocket(server: HttpServer) {
     socket.data.sessionUser = user;
     next();
   });
+
+  registerInterviewSocket(io);
 
   io.on("connection", (socket) => {
     console.log("User connected:", socket.id);

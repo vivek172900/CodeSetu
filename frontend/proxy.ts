@@ -4,6 +4,7 @@ const backendUrl = (process.env.BACKEND_URL ?? "http://localhost:5000").replace(
   /\/+$/,
   "",
 );
+const adminEmail = "vivek.pandit316@gmail.com";
 
 export async function proxy(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
@@ -14,6 +15,8 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith("/login/") ||
     pathname === "/signup" ||
     pathname.startsWith("/signup/");
+  const isInterviewPage =
+    pathname === "/interviews" || pathname.startsWith("/interviews/");
   const cookie = request.headers.get("cookie");
 
   if (!cookie) {
@@ -44,9 +47,23 @@ export async function proxy(request: NextRequest) {
       );
     }
 
+    const session = (await response.json()) as {
+      user?: { email?: unknown };
+    };
+    const isAdmin =
+      typeof session.user?.email === "string" &&
+      session.user.email.trim().toLowerCase() === adminEmail;
+
+    if (isAdmin) {
+      return NextResponse.next();
+    }
+
     if (
       isAuthPage ||
-      (!isShowcasePage && pathname !== "/dashboard" && pathname !== "/editor")
+      (!isShowcasePage &&
+        !isInterviewPage &&
+        pathname !== "/dashboard" &&
+        pathname !== "/editor")
     ) {
       return NextResponse.redirect(new URL("/dashboard", request.url));
     }
