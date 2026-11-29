@@ -11,6 +11,14 @@ import { connectDatabase } from "./config/database";
 import { requireAuth } from "./middleware/auth.middleware";
 import { validateJwtConfiguration } from "./services/authToken.service";
 import User from "./models/User";
+import interviewRoutes from "./routes/interview/interviewRoutes";
+import { startPeerMatchingScheduler } from "./services/interview/peerMatchingScheduler";
+import { startInterviewExpiryScheduler } from "./services/interview/interviewExpiryScheduler";
+import { ensurePeerAssignmentIndexes } from "./services/interview/peerAssignmentIndexService";
+import interviewQuestionRoutes from "./routes/interview/interviewQuestionRoutes";
+import { seedInterviewQuestions } from "./seed/interviewQuestions";
+import interviewFeedbackRoutes from "./routes/interview/interviewFeedbackRoutes";
+import InterviewFeedback from "./models/interview/InterviewFeedback";
 
 dotenv.config();
 
@@ -36,16 +44,22 @@ app.use("/api/auth", authRoutes);
 app.use("/api/code", requireAuth, codeRoutes);
 app.use("/api/projects", requireAuth, projectRoutes);
 app.use("/api/projects", requireAuth, fileRoutes);
+app.use("/api/interviews", interviewRoutes);
+app.use("/api/interviews", interviewFeedbackRoutes);
+app.use("/api/interview-questions", interviewQuestionRoutes);
 
 async function startServer() {
   try {
     validateJwtConfiguration();
     await connectDatabase();
+    await ensurePeerAssignmentIndexes();
     await User.init();
-
+    await InterviewFeedback.init();
+    await seedInterviewQuestions();
     const httpServer = createServer(app);
-
-    initializeSocket(httpServer);
+    const io = initializeSocket(httpServer);
+    startPeerMatchingScheduler();
+    startInterviewExpiryScheduler(io);
 
     httpServer.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);

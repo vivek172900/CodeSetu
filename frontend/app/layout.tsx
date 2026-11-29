@@ -1,4 +1,5 @@
 import "./globals.css";
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { NavigationFeedbackProvider } from "./components/NavigationFeedback";
 
@@ -19,7 +20,9 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body>
-        <NavigationFeedbackProvider>{children}</NavigationFeedbackProvider>
+        <Suspense fallback={null}>
+          <NavigationFeedbackProvider>{children}</NavigationFeedbackProvider>
+        </Suspense>
       </body>
     </html>
   );
