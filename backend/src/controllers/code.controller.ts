@@ -23,6 +23,18 @@ export async function executeCode(req: Request, res: Response) {
       });
     }
 
+    if (!["c", "cpp", "java", "javascript", "python"].includes(language)) {
+      return res.status(400).json({
+        message: "Unsupported language",
+      });
+    }
+
+    if (stdin !== undefined && (typeof stdin !== "string" || stdin.length > 10000)) {
+      return res.status(400).json({
+        message: "Input must be a string under 10 KB",
+      });
+    }
+
     const result = await runCode({
       code,
       language,
@@ -33,8 +45,11 @@ export async function executeCode(req: Request, res: Response) {
   } catch (error) {
     console.error("Code execution error:", error);
 
-    return res.status(500).json({
-      message: error instanceof Error ? error.message : "Code execution failed",
+    return res.status(502).json({
+      message:
+        error instanceof Error
+          ? error.message
+          : "The code execution service failed",
     });
   }
 }

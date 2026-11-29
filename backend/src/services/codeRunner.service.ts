@@ -1,11 +1,28 @@
-const JUDGE0_URL = process.env.JUDGE0_URL ?? "https://ce.judge0.com";
+const JUDGE0_URL = (process.env.JUDGE0_URL ?? "https://ce.judge0.com").replace(
+  /\/+$/,
+  "",
+);
 
 const languageIds: Record<string, number> = {
+  c: 50,
   javascript: 63,
   python: 71,
   java: 62,
   cpp: 54,
 };
+
+function getJudgeHeaders() {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+
+  if (process.env.JUDGE0_AUTH_TOKEN) {
+    headers["X-Auth-Token"] = process.env.JUDGE0_AUTH_TOKEN;
+  }
+
+  return headers;
+}
 
 export interface RunCodeInput {
   code: string;
@@ -20,53 +37,51 @@ export async function runCode({ code, language, stdin = "" }: RunCodeInput) {
     throw new Error(`Execution is not supported for ${language}`);
   }
 
-  // Submit code to Judge0
   const submissionResponse = await fetch(
     `${JUDGE0_URL}/submissions?base64_encoded=false&wait=false`,
     {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: getJudgeHeaders(),
       body: JSON.stringify({
         source_code: code,
         language_id: languageId,
         stdin,
-        cpu_time_limit: 2,
+        cpu_time_limit: 3,
+        wall_time_limit: 5,
         memory_limit: 128000,
       }),
     },
   );
 
   if (!submissionResponse.ok) {
-    throw new Error("Failed to submit code to Judge0");
+    const errorText = await submissionResponse.text();
+    console.error("Judge0 submission failed:", errorText);
+    throw new Error("The code execution service rejected the request");
   }
 
-  const submission = (await submissionResponse.json()) as {
-    token: string;
-  };
+  const submission = (await submissionResponse.json()) as { token?: string };
+  if (!submission.token) {
+    throw new Error("The code execution service did not return a submission token");
+  }
 
-  // Poll until execution finishes
   for (let attempt = 0; attempt < 20; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    await new Promise((resolve) => setTimeout(resolve, 750));
 
     const resultResponse = await fetch(
       `${JUDGE0_URL}/submissions/${submission.token}?base64_encoded=false`,
       {
-        headers: {
-          Accept: "application/json",
-        },
+        headers: getJudgeHeaders(),
       },
     );
 
     if (!resultResponse.ok) {
-      throw new Error("Failed to retrieve execution result");
+      const errorText = await resultResponse.text();
+      console.error("Judge0 result retrieval failed:", errorText);
+      throw new Error("Could not retrieve the execution result");
     }
 
     const result = await resultResponse.json();
 
-    // Status 1 = In Queue
-    // Status 2 = Processing
     if (result.status?.id > 2) {
       return {
         stdout: result.stdout ?? "",
@@ -81,8 +96,10 @@ export async function runCode({ code, language, stdin = "" }: RunCodeInput) {
 
   return {
     stdout: "",
-    stderr: "Execution timed out while waiting for the result.",
+    stderr: "",
     compileOutput: "",
     status: "Timeout",
+    executionTime: null,
+    memory: null,
   };
 }

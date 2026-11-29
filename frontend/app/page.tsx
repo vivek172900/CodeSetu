@@ -1,6 +1,5 @@
-import EditorClient from "./components/Editor/EditorClient";
-// import CodeEditor from "./components/Editor/CodeEditor";
-  
+import { redirect } from "next/navigation";
+
 export default function Home() {
-  return <EditorClient />;
+  redirect("/dashboard");
 }
