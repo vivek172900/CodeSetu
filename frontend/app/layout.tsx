@@ -1,9 +1,14 @@
 import "./globals.css";
 import type { Metadata } from "next";
+import { NavigationFeedbackProvider } from "./components/NavigationFeedback";
 
 export const metadata: Metadata = {
-  title: "CodeSetu",
-  description: "Collaborative Code Editor",
+  title: {
+    default: "codeSetu — Code together",
+    template: "%s | codeSetu",
+  },
+  description:
+    "Pair program with friends, collaborate in real time, and practice technical interviews in one shared coding workspace.",
 };
 
 export default function RootLayout({
@@ -13,7 +18,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <NavigationFeedbackProvider>{children}</NavigationFeedbackProvider>
+      </body>
     </html>
   );
 }

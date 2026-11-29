@@ -1,3 +1,5 @@
+import { API_BASE_URL } from "./auth";
+
 export type ProjectItem = {
   _id: string;
   name: string;
@@ -7,7 +9,7 @@ export type ProjectItem = {
   parentId: string | null;
 };
 
-const API_URL = "http://localhost:5000/api/projects";
+const API_URL = `${API_BASE_URL}/api/projects`;
 
 async function readResponse<T>(response: Response, fallback: string): Promise<T> {
   const data = (await response.json()) as T & { message?: string };
@@ -29,6 +31,7 @@ export async function createProjectItem(
   const response = await fetch(`${API_URL}/${projectId}/files`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    credentials: "include",
     body: JSON.stringify({ name, type, parentId, content }),
   });
   const data = await readResponse<{ item: ProjectItem }>(
@@ -46,6 +49,7 @@ export async function renameProjectItem(
   const response = await fetch(`${API_URL}/${projectId}/files/${fileId}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
+    credentials: "include",
     body: JSON.stringify({ name }),
   });
   const data = await readResponse<{ item: ProjectItem }>(
@@ -58,6 +62,7 @@ export async function renameProjectItem(
 export async function deleteProjectItem(projectId: string, fileId: string) {
   const response = await fetch(`${API_URL}/${projectId}/files/${fileId}`, {
     method: "DELETE",
+    credentials: "include",
   });
   const data = await readResponse<{ deletedIds: string[] }>(
     response,

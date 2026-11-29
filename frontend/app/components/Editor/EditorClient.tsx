@@ -15,7 +15,7 @@ export default function EditorClient() {
         }
       })
       .catch((error) => {
-        console.error("Failed to load CodeSetu editor:", error);
+        console.error("Failed to load codeSetu editor:", error);
       });
 
     return () => {
@@ -26,7 +26,7 @@ export default function EditorClient() {
   if (!Editor) {
     return (
       <div className="flex h-screen items-center justify-center bg-[#1e1e1e] text-white">
-        Loading CodeSetu editor...
+        Loading codeSetu editor...
       </div>
     );
   }

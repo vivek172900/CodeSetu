@@ -2,6 +2,11 @@ import { Server } from "socket.io";
 import { Server as HttpServer } from "http";
 import * as Y from "yjs";
 import Project from "../models/Project";
+import mongoose from "mongoose";
+import {
+  SESSION_COOKIE_NAME,
+  verifySessionToken,
+} from "./authToken.service";
 
 const documents = new Map<string, Y.Doc>();
 const initializing = new Map<string, Promise<Y.Doc>>();
@@ -118,18 +123,48 @@ export function initializeSocket(server: HttpServer) {
     cors: {
       origin: process.env.FRONTEND_URL ?? "http://localhost:3000",
       methods: ["GET", "POST"],
+      credentials: true,
     },
+  });
+
+  io.use((socket, next) => {
+    const cookie = socket.handshake.headers.cookie
+      ?.split(";")
+      .map((part) => part.trim())
+      .find((part) => part.startsWith(`${SESSION_COOKIE_NAME}=`));
+    const token = cookie?.slice(SESSION_COOKIE_NAME.length + 1);
+    const user = token ? verifySessionToken(token) : null;
+
+    if (!user) {
+      next(new Error("Authentication required"));
+      return;
+    }
+
+    socket.data.sessionUser = user;
+    next();
   });
 
   io.on("connection", (socket) => {
     console.log("User connected:", socket.id);
 
+    const sessionUser = socket.data.sessionUser as {
+      id: string;
+      username: string;
+      email: string;
+      exp: number;
+    };
+    const expiryTimer = setTimeout(
+      () => socket.disconnect(true),
+      Math.max(0, sessionUser.exp * 1000 - Date.now()),
+    );
+
     socket.on(
       "join-project",
       async (data: { projectId: string; username: string }) => {
-        const { projectId, username } = data;
+        const projectId = data?.projectId;
+        const username = sessionUser.username;
 
-        if (!projectId || !username) return;
+        if (!mongoose.isValidObjectId(projectId)) return;
 
         const roomId = `project:${projectId}`;
 
@@ -307,6 +342,7 @@ export function initializeSocket(server: HttpServer) {
     });
 
     socket.on("disconnect", () => {
+      clearTimeout(expiryTimer);
       const projectId = socket.data.projectId;
 
       if (projectId) {

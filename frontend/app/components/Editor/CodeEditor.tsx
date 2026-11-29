@@ -31,6 +31,7 @@ import {
   Share2,
   Pencil,
   Trash2,
+  LogOut,
 } from "lucide-react";
 import {
   createProjectItem,
@@ -48,6 +49,8 @@ import {
   detectLanguage,
   detectRunLanguage,
 } from "@/app/lib/languageUtils";
+import { API_BASE_URL, getCurrentSession, logout } from "@/app/lib/auth";
+import { useToast } from "@/app/components/NavigationFeedback";
 
 type ItemType = "file" | "folder";
 
@@ -116,7 +119,7 @@ const initialFiles: EditorFile[] = [
     id: "1",
     name: "main.js",
     language: "javascript",
-    content: `// Welcome to CodeSetu
+    content: `// Welcome to codeSetu
 
 function add(a, b) {
     return a + b;
@@ -145,7 +148,7 @@ print(greet("Developer"))`,
     language: "java",
     content: `public class Main {
     public static void main(String[] args) {
-        System.out.println("Hello CodeSetu!");
+        System.out.println("Hello codeSetu!");
     }
 }`,
     type: "file",
@@ -154,6 +157,7 @@ print(greet("Developer"))`,
 ];
 
 export default function CodeEditor() {
+  const showToast = useToast();
   const [files, setFiles] = useState(initialFiles);
   const filesRef = useRef(files);
   const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(
@@ -166,7 +170,6 @@ export default function CodeEditor() {
   const [createType, setCreateType] = useState<ItemType>("file");
   const [newItemName, setNewItemName] = useState("");
   const [selectedParentId, setSelectedParentId] = useState<string | null>(null);
-  const [fileActionError, setFileActionError] = useState("");
   const [renamingItemId, setRenamingItemId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
 
@@ -186,16 +189,8 @@ export default function CodeEditor() {
   const [runError, setRunError] = useState("");
   const [isRunning, setIsRunning] = useState(false);
 
-  const [username] = useState(() => {
-    if (typeof window === "undefined") return "Developer";
-
-    const storedUsername = window.sessionStorage.getItem("codesetu-username");
-    if (storedUsername) return storedUsername;
-
-    const newUsername = `Developer-${window.crypto.randomUUID().slice(0, 4)}`;
-    window.sessionStorage.setItem("codesetu-username", newUsername);
-    return newUsername;
-  });
+  const [username, setUsername] = useState("Developer");
+  const [userId, setUserId] = useState<string | null>(null);
 
   const {
     socket,
@@ -224,6 +219,127 @@ export default function CodeEditor() {
   }, [files, activeFileId]);
 
   useEffect(() => {
+    if (!userId || !projectId) return;
+
+    window.localStorage.setItem(
+      `codeSetu:last-project:${userId}`,
+      projectId,
+    );
+  }, [projectId, userId]);
+
+  useEffect(() => {
+    let isMounted = true;
+    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+
+    getCurrentSession()
+      .then(({ user, expiresAt }) => {
+        if (!isMounted) return;
+        setUsername(user.username);
+        setUserId(user.id);
+        expiryTimer = setTimeout(() => {
+          window.location.replace("/login");
+        }, Math.max(0, Date.parse(expiresAt) - Date.now()));
+      })
+      .catch((error: unknown) => {
+        console.error("Could not load the signed-in user:", error);
+        if (isMounted) window.location.replace("/login");
+      });
+
+    return () => {
+      isMounted = false;
+      if (expiryTimer) clearTimeout(expiryTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!userId) return;
+
+    const sharedProjectId = new URLSearchParams(window.location.search).get(
+      "projectId",
+    );
+    const storedProjectId = window.localStorage.getItem(
+      `codeSetu:last-project:${userId}`,
+    );
+    const projectToRestore = sharedProjectId || storedProjectId;
+
+    if (!projectToRestore) return;
+    const projectIdToRestore = projectToRestore;
+
+    let isMounted = true;
+
+    async function restoreProject() {
+      try {
+        const response = await fetch(
+          `${API_BASE_URL}/api/projects/${encodeURIComponent(projectIdToRestore)}`,
+          { credentials: "include" },
+        );
+        const project: {
+          _id: string;
+          name: string;
+          files: Array<{
+            _id: string;
+            name: string;
+            language: string;
+            content: string;
+            type?: ItemType;
+            parentId?: string | null;
+          }>;
+          message?: string;
+        } = await response.json();
+
+        if (!response.ok) {
+          throw new Error(project.message ?? "Could not restore project");
+        }
+
+        if (!isMounted) return;
+
+        const loadedFiles = project.files.map((file) =>
+          toEditorFile({
+            ...file,
+            type: file.type ?? "file",
+            parentId: file.parentId ?? null,
+          }),
+        );
+
+        setFiles(loadedFiles);
+        setActiveFileId(loadedFiles[0]?.id ?? "");
+        setProjectId(project._id);
+        setProjectName(project.name);
+        window.localStorage.setItem(
+          `codeSetu:last-project:${userId}`,
+          project._id,
+        );
+
+        if (sharedProjectId) {
+          window.history.replaceState({}, "", window.location.pathname);
+        }
+      } catch (error) {
+        console.error("Could not restore the current project:", error);
+        if (sharedProjectId && isMounted) {
+          showToast(
+            error instanceof Error
+              ? error.message
+              : "Could not load the shared project.",
+            "error",
+          );
+        } else if (storedProjectId && isMounted) {
+          window.localStorage.removeItem(`codeSetu:last-project:${userId}`);
+          showToast(
+            "Your last project could not be restored. Please load it again.",
+            "error",
+          );
+        }
+      }
+    }
+
+    void restoreProject();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [userId, showToast]);
+
+  useEffect(() => {
     if (!activeFileName || !monacoEditor) return;
 
     const model = monacoEditor.getModel();
@@ -245,13 +361,11 @@ export default function CodeEditor() {
     setCreateType(type);
     setSelectedParentId(parentId);
     setNewItemName("");
-    setFileActionError("");
     setShowCreateDialog(true);
   };
 
   const openTemplatePicker = (parentId: string | null = null) => {
     setTemplateParentId(parentId);
-    setFileActionError("");
     setShowTemplatePicker(true);
   };
 
@@ -260,7 +374,6 @@ export default function CodeEditor() {
 
     try {
       setIsCreatingTemplate(true);
-      setFileActionError("");
       const created = await createProjectItem(
         projectId,
         template.fileName,
@@ -283,8 +396,9 @@ export default function CodeEditor() {
       socket?.emit("file-created", { projectId, item: created });
       setShowTemplatePicker(false);
     } catch (error) {
-      setFileActionError(
+      showToast(
         error instanceof Error ? error.message : "Could not create template",
+        "error",
       );
     } finally {
       setIsCreatingTemplate(false);
@@ -295,7 +409,6 @@ export default function CodeEditor() {
     if (!projectId || !newItemName.trim()) return;
 
     try {
-      setFileActionError("");
       const created = await createProjectItem(
         projectId,
         newItemName.trim(),
@@ -319,8 +432,9 @@ export default function CodeEditor() {
       setShowCreateDialog(false);
       setNewItemName("");
     } catch (error) {
-      setFileActionError(
+      showToast(
         error instanceof Error ? error.message : "Could not create item",
+        "error",
       );
     }
   };
@@ -329,7 +443,6 @@ export default function CodeEditor() {
     if (!projectId || !renameValue.trim()) return;
 
     try {
-      setFileActionError("");
       const renamed = await renameProjectItem(
         projectId,
         item.id,
@@ -343,8 +456,9 @@ export default function CodeEditor() {
       setRenamingItemId(null);
       setRenameValue("");
     } catch (error) {
-      setFileActionError(
+      showToast(
         error instanceof Error ? error.message : "Could not rename item",
+        "error",
       );
     }
   };
@@ -354,7 +468,6 @@ export default function CodeEditor() {
     if (!window.confirm(`Delete "${item.name}" and its contents?`)) return;
 
     try {
-      setFileActionError("");
       const deletedIds = await deleteProjectItem(projectId, item.id);
       setFiles((previous) =>
         previous.filter((file) => !deletedIds.includes(file.id)),
@@ -374,8 +487,9 @@ export default function CodeEditor() {
       });
       socket?.emit("file-deleted", { projectId, deletedIds });
     } catch (error) {
-      setFileActionError(
+      showToast(
         error instanceof Error ? error.message : "Could not delete item",
+        "error",
       );
     }
   };
@@ -383,20 +497,30 @@ export default function CodeEditor() {
   const copyProjectId = async () => {
     if (!projectId) return;
 
-    await navigator.clipboard.writeText(projectId);
-    alert("Project ID copied!");
+    try {
+      await navigator.clipboard.writeText(projectId);
+      showToast("Project ID copied to clipboard.");
+    } catch (error) {
+      console.error("Could not copy project ID:", error);
+      showToast("Could not copy the project ID. Check clipboard permissions.", "error");
+    }
   };
 
   const shareProject = async () => {
     if (!projectId) {
-      alert("Please save your project first.");
+      showToast("Save your project before sharing it.", "info");
       return;
     }
 
-    const shareUrl = `${window.location.origin}/?projectId=${projectId}`;
+    const shareUrl = `${window.location.origin}/editor?projectId=${projectId}`;
 
-    await navigator.clipboard.writeText(shareUrl);
-    alert("Project link copied! Share it with your friend.");
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      showToast("Project link copied. Share it with your collaborator.");
+    } catch (error) {
+      console.error("Could not copy project link:", error);
+      showToast("Could not copy the project link. Check clipboard permissions.", "error");
+    }
   };
 
   const closeFile = (id: string) => {
@@ -437,6 +561,16 @@ export default function CodeEditor() {
     }
   };
 
+  const handleLogout = async () => {
+    try {
+      await logout();
+      window.location.replace("/login");
+    } catch (error) {
+      console.error("Could not sign out:", error);
+      showToast("Could not sign out. Please try again.", "error");
+    }
+  };
+
   const handleSaveProject = async () => {
     try {
       const payload = {
@@ -452,14 +586,15 @@ export default function CodeEditor() {
       };
 
       const url = projectId
-        ? `http://localhost:5000/api/projects/${projectId}`
-        : "http://localhost:5000/api/projects";
+        ? `${API_BASE_URL}/api/projects/${projectId}`
+        : `${API_BASE_URL}/api/projects`;
 
       const response = await fetch(url, {
         method: projectId ? "PUT" : "POST",
         headers: {
           "Content-Type": "application/json",
         },
+        credentials: "include",
         body: JSON.stringify(payload),
       });
 
@@ -491,11 +626,14 @@ export default function CodeEditor() {
         );
       }
 
-      alert("Project saved successfully!");
+      showToast("Project saved successfully.");
     } catch (error) {
       console.error(error);
 
-      alert("Could not save project.");
+      showToast(
+        error instanceof Error ? error.message : "Could not save project.",
+        "error",
+      );
     }
   };
 
@@ -505,7 +643,9 @@ export default function CodeEditor() {
     if (!id) return;
 
     try {
-      const response = await fetch(`http://localhost:5000/api/projects/${id}`);
+      const response = await fetch(`${API_BASE_URL}/api/projects/${id}`, {
+        credentials: "include",
+      });
 
       const project = await response.json();
 
@@ -535,62 +675,16 @@ export default function CodeEditor() {
       setProjectId(project._id);
       setProjectName(project.name);
 
-      alert("Project loaded successfully!");
+      showToast("Project loaded successfully.");
     } catch (error) {
       console.error(error);
 
-      alert("Could not load project.");
+      showToast(
+        error instanceof Error ? error.message : "Could not load project.",
+        "error",
+      );
     }
   };
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const sharedProjectId = params.get("projectId");
-
-    if (!sharedProjectId) return;
-
-    async function loadSharedProject() {
-      try {
-        const response = await fetch(
-          `http://localhost:5000/api/projects/${sharedProjectId}`,
-        );
-
-        const project = await response.json();
-
-        if (!response.ok) {
-          alert(project.message || "Project could not be loaded.");
-          return;
-        }
-
-        const loadedFiles = project.files.map(
-          (file: {
-            _id: string;
-            name: string;
-            language: string;
-            content: string;
-            type?: ItemType;
-            parentId?: string | null;
-          }) => ({
-            ...toEditorFile({
-              ...file,
-              type: file.type ?? "file",
-              parentId: file.parentId ?? null,
-            }),
-          }),
-        );
-
-        setFiles(loadedFiles);
-        setActiveFileId(loadedFiles[0]?.id ?? "");
-        setProjectId(project._id);
-        setProjectName(project.name);
-      } catch (error) {
-        console.error("Failed to load shared project:", error);
-        alert("Unable to connect to CodeSetu server.");
-      }
-    }
-
-    loadSharedProject();
-  }, []);
 
   useEffect(() => {
     if (!socket || !projectId || !projectJoined) return;
@@ -891,7 +985,7 @@ export default function CodeEditor() {
         <div className="flex items-center gap-3">
           <Code2 className="h-6 w-6 text-blue-500" />
 
-          <span className="font-semibold">CodeSetu</span>
+          <span className="font-semibold">codeSetu</span>
 
           <span className="text-xs text-gray-500">Collaborative IDE</span>
         </div>
@@ -1003,6 +1097,14 @@ export default function CodeEditor() {
           >
             Load
           </button>
+          <button
+            onClick={() => void handleLogout()}
+            className="flex items-center gap-2 rounded-md border border-gray-700 px-3 py-2 text-sm text-gray-300 hover:bg-gray-800"
+            title="Sign out"
+          >
+            <LogOut size={15} />
+            Sign out
+          </button>
         </div>
       </header>
 
@@ -1044,12 +1146,6 @@ export default function CodeEditor() {
           {!projectId && (
             <p className="px-3 py-2 text-xs text-gray-500">
               Save the project before managing files.
-            </p>
-          )}
-
-          {fileActionError && (
-            <p className="px-3 py-2 text-xs text-red-400" role="alert">
-              {fileActionError}
             </p>
           )}
 
@@ -1150,7 +1246,6 @@ export default function CodeEditor() {
                     )}
                     <button
                       onClick={() => {
-                        setFileActionError("");
                         setRenamingItemId(file.id);
                         setRenameValue(file.name);
                       }}
@@ -1335,11 +1430,6 @@ export default function CodeEditor() {
               className="w-full rounded-md border border-gray-700 bg-[#252526] px-3 py-2 text-sm text-white outline-none focus:border-blue-500"
               aria-label={`${createType} name`}
             />
-            {fileActionError && (
-              <p className="mt-2 text-sm text-red-400" role="alert">
-                {fileActionError}
-              </p>
-            )}
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
@@ -1389,11 +1479,6 @@ export default function CodeEditor() {
                 </button>
               ))}
             </div>
-            {fileActionError && (
-              <p className="mt-3 text-sm text-red-400" role="alert">
-                {fileActionError}
-              </p>
-            )}
             <div className="mt-4 flex justify-between">
               <button
                 onClick={() => {
@@ -1419,7 +1504,7 @@ export default function CodeEditor() {
 
       {/* Status bar */}
       <footer className="flex h-6 shrink-0 items-center justify-between bg-blue-600 px-3 text-xs text-white">
-        <span>CodeSetu</span>
+        <span>codeSetu</span>
         <div className="flex items-center gap-3">
           {unsupportedRunLanguage && (
             <span role="status">

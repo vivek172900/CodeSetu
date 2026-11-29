@@ -18,7 +18,7 @@ public class Main {
     public static void main(String[] args) {
         Scanner sc = new Scanner(System.in);
 
-        System.out.println("Hello CodeSetu!");
+        System.out.println("Hello codeSetu!");
     }
 }`,
   },
@@ -33,7 +33,7 @@ int main() {
     ios::sync_with_stdio(false);
     cin.tie(nullptr);
 
-    cout << "Hello CodeSetu!" << endl;
+    cout << "Hello codeSetu!" << endl;
 
     return 0;
 }`,
@@ -45,7 +45,7 @@ int main() {
     code: `#include <stdio.h>
 
 int main() {
-    printf("Hello CodeSetu!\\n");
+    printf("Hello codeSetu!\\n");
 
     return 0;
 }`,
@@ -55,7 +55,7 @@ int main() {
     fileName: "main.py",
     language: "python",
     code: `def main():
-    print("Hello CodeSetu!")
+    print("Hello codeSetu!")
 
 if __name__ == "__main__":
     main()
@@ -66,7 +66,7 @@ if __name__ == "__main__":
     fileName: "main.js",
     language: "javascript",
     code: `function main() {
-  console.log("Hello CodeSetu!");
+  console.log("Hello codeSetu!");
 }
 
 main();

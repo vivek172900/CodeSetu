@@ -1,3 +1,5 @@
+import { API_BASE_URL } from "./auth";
+
 export type RunLanguage = "c" | "cpp" | "java" | "javascript" | "python";
 
 export type RunResult = {
@@ -18,11 +20,12 @@ export async function executeCode(
   language: RunLanguage,
   stdin: string,
 ): Promise<RunResult> {
-  const response = await fetch("http://localhost:5000/api/code/run", {
+  const response = await fetch(`${API_BASE_URL}/api/code/run`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
+    credentials: "include",
     body: JSON.stringify({ code, language, stdin }),
   });
 

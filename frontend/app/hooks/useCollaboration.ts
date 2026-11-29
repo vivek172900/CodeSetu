@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { io, Socket } from "socket.io-client";
+import { API_BASE_URL } from "@/app/lib/auth";
 
 type Collaborator = {
   userId: string;
@@ -25,8 +26,9 @@ export function useCollaboration(projectId: string | null, username: string) {
   useEffect(() => {
     if (!projectId) return;
 
-    const newSocket = io("http://localhost:5000", {
+    const newSocket = io(API_BASE_URL, {
       autoConnect: true,
+      withCredentials: true,
     });
 
     newSocket.on("connect", () => {
