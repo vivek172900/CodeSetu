@@ -1,0 +1,966 @@
+[
+  {
+    "title": "Find the Missing Number",
+    "subject": "DSA",
+    "difficulty": "EASY",
+    "description": "Given an array containing distinct integers from 0 through n with exactly one value missing, return the missing value.",
+    "examples": [
+      {
+        "input": "nums = [3, 0, 1]",
+        "output": "2",
+        "explanation": "The values 0, 1, and 3 are present, so 2 is missing."
+      }
+    ],
+    "constraints": [
+      "The array contains distinct integers.",
+      "Every value is in the range from 0 through n."
+    ],
+    "tags": ["Array", "Math"],
+    "functionName": "missingNumber",
+    "starterCode": "function missingNumber(nums) {\n  // Return the missing number.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Search for Each Candidate",
+        "approach": "Try every candidate from 0 through n. For each candidate, scan the array. The first candidate that is absent is the missing value.",
+        "code": "class Solution {\n    public int missingNumber(int[] nums) {\n        for (int candidate = 0; candidate <= nums.length; candidate++) {\n            boolean found = false;\n            for (int value : nums) {\n                if (value == candidate) {\n                    found = true;\n                    break;\n                }\n            }\n            if (!found) return candidate;\n        }\n        return -1;\n    }\n}",
+        "dryRun": "For nums = [3, 0, 1], candidate 0 is present, candidate 1 is present, and candidate 2 is absent. Return 2.",
+        "timeComplexity": "O(n^2)",
+        "spaceComplexity": "O(1)"
+      },
+      {
+        "title": "Optimal — Expected Sum",
+        "approach": "The sum from 0 through n is n(n + 1)/2. Subtract the actual array sum to get the missing number.",
+        "code": "class Solution {\n    public int missingNumber(int[] nums) {\n        int n = nums.length;\n        int expectedSum = n * (n + 1) / 2;\n        int actualSum = 0;\n        for (int value : nums) actualSum += value;\n        return expectedSum - actualSum;\n    }\n}",
+        "dryRun": "For nums = [3, 0, 1], n = 3, expectedSum = 6 and actualSum = 4. Return 6 - 4 = 2.",
+        "timeComplexity": "O(n)",
+        "spaceComplexity": "O(1)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": [[3, 0, 1]]
+      },
+      {
+        "input": [[0, 1]]
+      },
+      {
+        "input": [[9, 6, 4, 2, 3, 5, 7, 0, 1]]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Longest Subarray with Target Sum",
+    "subject": "DSA",
+    "difficulty": "MEDIUM",
+    "description": "Given an integer array and a target value k, return the length of the longest contiguous subarray whose sum equals k.",
+    "examples": [
+      {
+        "input": "nums = [1, -1, 5, -2, 3], k = 3",
+        "output": "4"
+      }
+    ],
+    "constraints": [
+      "The array may contain positive, negative, and zero values."
+    ],
+    "tags": ["Array", "Hash Map", "Prefix Sum"],
+    "functionName": "longestSubarray",
+    "starterCode": "function longestSubarray(nums, k) {\n  // Return the longest matching subarray length.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Check Every Subarray",
+        "approach": "Try each starting index and extend the subarray with a running sum. Whenever the sum equals k, update the longest length.",
+        "code": "class Solution {\n    public int longestSubarray(int[] nums, int k) {\n        int n = nums.length;\n        int maxLen = 0;\n\n        for (int i = 0; i < n; i++) {\n            int sum = 0;\n            for (int j = i; j < n; j++) {\n                sum += nums[j];\n                if (sum == k) {\n                    maxLen = Math.max(maxLen, j - i + 1);\n                }\n            }\n        }\n        return maxLen;\n    }\n}",
+        "dryRun": "For nums = [1, -1, 5, -2, 3], k = 3, starting at index 0 the running sums are 1, 0, 5, 3, 6. The subarray [1, -1, 5, -2] has length 4, so the answer is 4.",
+        "timeComplexity": "O(n^2)",
+        "spaceComplexity": "O(1)"
+      },
+      {
+        "title": "Optimal — Prefix Sum + HashMap",
+        "approach": "If the current prefix sum is sum, a previous prefix sum of sum - k identifies a subarray summing to k. Store only the first index for each prefix sum, since that produces the longest range. Seed the map with prefix sum 0 at index -1 to handle ranges starting at index 0. This works with positive, negative, and zero values.",
+        "code": "import java.util.HashMap;\n\nclass Solution {\n    public int longestSubarray(int[] nums, int k) {\n        HashMap<Integer, Integer> firstIndex = new HashMap<>();\n        int sum = 0;\n        int maxLen = 0;\n        firstIndex.put(0, -1);\n\n        for (int i = 0; i < nums.length; i++) {\n            sum += nums[i];\n            int required = sum - k;\n\n            if (firstIndex.containsKey(required)) {\n                int len = i - firstIndex.get(required);\n                maxLen = Math.max(maxLen, len);\n            }\n            if (!firstIndex.containsKey(sum)) {\n                firstIndex.put(sum, i);\n            }\n        }\n        return maxLen;\n    }\n}",
+        "dryRun": "For nums = [1, -1, 5, -2, 3], k = 3, start with sum = 0 and map {0:-1}. At index 3, sum = 3 and required = sum - k = 0. The stored index is -1, so the length is 3 - (-1) = 4. Return 4.",
+        "timeComplexity": "O(n) average",
+        "spaceComplexity": "O(n)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": [[1, -1, 5, -2, 3], 3]
+      },
+      {
+        "input": [[-2, -1, 2, 1], 1]
+      },
+      {
+        "input": [[1, 2, 3], 7]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Minimum Number of Coins",
+    "subject": "DSA",
+    "difficulty": "MEDIUM",
+    "description": "Given coin denominations and a target amount, return the minimum number of coins needed to make that amount, or -1 if it cannot be made.",
+    "examples": [
+      {
+        "input": "coins = [1, 2, 5], amount = 11",
+        "output": "3",
+        "explanation": "Two 5-value coins and one 1-value coin make 11."
+      }
+    ],
+    "constraints": [
+      "Each denomination may be used any number of times.",
+      "The target amount is a non-negative integer."
+    ],
+    "tags": ["Dynamic Programming", "Array"],
+    "functionName": "minimumCoins",
+    "starterCode": "function minimumCoins(coins, amount) {\n  // Return the minimum coin count, or -1 if impossible.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Recursion",
+        "approach": "Try every denomination for the current remaining amount. Recursively solve the smaller amount and take one plus the minimum valid result. Return -1 if no combination reaches zero.",
+        "code": "class Solution {\n    public int coinChange(int[] coins, int amount) {\n        int answer = solve(coins, amount);\n        return answer == Integer.MAX_VALUE ? -1 : answer;\n    }\n\n    private int solve(int[] coins, int amount) {\n        if (amount == 0) return 0;\n        if (amount < 0) return Integer.MAX_VALUE;\n\n        int minCoins = Integer.MAX_VALUE;\n        for (int coin : coins) {\n            int result = solve(coins, amount - coin);\n            if (result != Integer.MAX_VALUE) {\n                minCoins = Math.min(minCoins, 1 + result);\n            }\n        }\n        return minCoins;\n    }\n}",
+        "dryRun": "For coins = [1, 2, 5] and amount = 11, recursion explores each first coin. One successful path is 11 -> 6 -> 1 -> 0, using 5, 5, and 1: three coins.",
+        "timeComplexity": "Exponential",
+        "spaceComplexity": "O(amount) recursion stack"
+      },
+      {
+        "title": "Better — Recursion + Memoization",
+        "approach": "Use the same recursive choices, but cache the minimum coin count for each remaining amount. This avoids recomputing the same subproblem.",
+        "code": "import java.util.Arrays;\n\nclass Solution {\n    public int coinChange(int[] coins, int amount) {\n        int[] memo = new int[amount + 1];\n        Arrays.fill(memo, -2);\n        int answer = solve(coins, amount, memo);\n        return answer == Integer.MAX_VALUE ? -1 : answer;\n    }\n\n    private int solve(int[] coins, int amount, int[] memo) {\n        if (amount == 0) return 0;\n        if (amount < 0) return Integer.MAX_VALUE;\n        if (memo[amount] != -2) return memo[amount];\n\n        int minCoins = Integer.MAX_VALUE;\n        for (int coin : coins) {\n            int result = solve(coins, amount - coin, memo);\n            if (result != Integer.MAX_VALUE) {\n                minCoins = Math.min(minCoins, 1 + result);\n            }\n        }\n        memo[amount] = minCoins;\n        return minCoins;\n    }\n}",
+        "dryRun": "For coins = [1, 2, 5] and amount = 11, the first calculation of each remainder is saved. When another branch reaches that remainder, its cached minimum is reused instead of exploring the same subtree again.",
+        "timeComplexity": "O(n × amount)",
+        "spaceComplexity": "O(amount)"
+      },
+      {
+        "title": "Optimal — Bottom-Up Dynamic Programming",
+        "approach": "Let dp[i] be the minimum coins needed to form amount i. Start with dp[0] = 0. For every amount, try every coin that fits and update dp[i] = min(dp[i], 1 + dp[i - coin]).",
+        "code": "import java.util.Arrays;\n\nclass Solution {\n    public int coinChange(int[] coins, int amount) {\n        int[] dp = new int[amount + 1];\n        Arrays.fill(dp, amount + 1);\n        dp[0] = 0;\n\n        for (int i = 1; i <= amount; i++) {\n            for (int coin : coins) {\n                if (coin <= i) {\n                    dp[i] = Math.min(dp[i], 1 + dp[i - coin]);\n                }\n            }\n        }\n        return dp[amount] > amount ? -1 : dp[amount];\n    }\n}",
+        "dryRun": "For coins = [1, 2, 5] and amount = 11, the DP table builds from 0 upward. It reaches dp[5] = 1, dp[10] = 2, and dp[11] = 3 (5 + 5 + 1). Return 3.",
+        "timeComplexity": "O(n × amount)",
+        "spaceComplexity": "O(amount)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": [[1, 2, 5], 11]
+      },
+      {
+        "input": [[2], 3]
+      },
+      {
+        "input": [[1], 0]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Two Sum",
+    "subject": "DSA",
+    "difficulty": "EASY",
+    "description": "Given an array of integers nums and an integer target, return the indices of the two numbers that add up to target. Exactly one valid pair exists, and the same element cannot be used twice. Return the two indices in ascending order.",
+    "examples": [
+      {
+        "input": "nums = [2, 7, 11, 15], target = 9",
+        "output": "[0, 1]",
+        "explanation": "nums[0] + nums[1] = 2 + 7 = 9."
+      }
+    ],
+    "constraints": [
+      "2 <= nums.length <= 10^4",
+      "Exactly one valid pair exists.",
+      "The same element cannot be used twice."
+    ],
+    "tags": ["Array", "Hash Table"],
+    "functionName": "twoSum",
+    "starterCode": "function twoSum(nums, target) {\n  // Return the two indices in ascending order.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Check Every Pair",
+        "approach": "Try every pair (i, j) with i < j and return the first pair whose values add up to target.",
+        "code": "class Solution {\n    public int[] twoSum(int[] nums, int target) {\n        for (int i = 0; i < nums.length; i++) {\n            for (int j = i + 1; j < nums.length; j++) {\n                if (nums[i] + nums[j] == target) return new int[]{i, j};\n            }\n        }\n        return new int[]{};\n    }\n}",
+        "dryRun": "For nums = [2, 7, 11, 15], target = 9: pair (0, 1) gives 2 + 7 = 9, so return [0, 1].",
+        "timeComplexity": "O(n^2)",
+        "spaceComplexity": "O(1)"
+      },
+      {
+        "title": "Optimal — Hash Map of Seen Values",
+        "approach": "Scan left to right and store each value with its index. For the current value, check whether target - value was already seen. If yes, the stored index and the current index form the answer.",
+        "code": "import java.util.*;\n\nclass Solution {\n    public int[] twoSum(int[] nums, int target) {\n        Map<Integer, Integer> seen = new HashMap<>();\n        for (int i = 0; i < nums.length; i++) {\n            int need = target - nums[i];\n            if (seen.containsKey(need)) return new int[]{seen.get(need), i};\n            seen.put(nums[i], i);\n        }\n        return new int[]{};\n    }\n}",
+        "dryRun": "For nums = [2, 7, 11, 15], target = 9: i = 0, need 7, not seen, store 2 -> 0. i = 1, need 2, found at index 0. Return [0, 1].",
+        "timeComplexity": "O(n)",
+        "spaceComplexity": "O(n)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": [[2, 7, 11, 15], 9]
+      },
+      {
+        "input": [[3, 2, 4], 6]
+      },
+      {
+        "input": [[3, 3], 6]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Valid Parentheses",
+    "subject": "DSA",
+    "difficulty": "EASY",
+    "description": "Given a string s containing only the characters '(', ')', '{', '}', '[' and ']', return true if the brackets are valid. A string is valid if every opening bracket is closed by the same type of bracket and in the correct order.",
+    "examples": [
+      {
+        "input": "s = \"()[]{}\"",
+        "output": "true",
+        "explanation": "Each opening bracket is closed immediately by its matching bracket."
+      },
+      {
+        "input": "s = \"(]\"",
+        "output": "false",
+        "explanation": "The ')' expected for '(' is replaced by ']'."
+      }
+    ],
+    "constraints": [
+      "1 <= s.length <= 10^4",
+      "s consists only of the characters ()[]{}."
+    ],
+    "tags": ["String", "Stack"],
+    "functionName": "isValid",
+    "starterCode": "function isValid(s) {\n  // Return true if the brackets are valid.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Remove Matching Pairs Repeatedly",
+        "approach": "Keep removing the adjacent pairs \"()\", \"[]\" and \"{}\" from the string until nothing more can be removed. The string is valid only if it ends up empty.",
+        "code": "class Solution {\n    public boolean isValid(String s) {\n        while (s.contains(\"()\") || s.contains(\"[]\") || s.contains(\"{}\")) {\n            s = s.replace(\"()\", \"\").replace(\"[]\", \"\").replace(\"{}\", \"\");\n        }\n        return s.isEmpty();\n    }\n}",
+        "dryRun": "For s = \"{[]}\": remove \"[]\" to get \"{}\", remove \"{}\" to get \"\". The string is empty, so return true.",
+        "timeComplexity": "O(n^2)",
+        "spaceComplexity": "O(n)"
+      },
+      {
+        "title": "Optimal — Stack",
+        "approach": "Push every opening bracket on a stack. For each closing bracket, the top of the stack must be its matching opening bracket. At the end the stack must be empty.",
+        "code": "import java.util.*;\n\nclass Solution {\n    public boolean isValid(String s) {\n        Deque<Character> stack = new ArrayDeque<>();\n        for (char c : s.toCharArray()) {\n            if (c == '(' || c == '[' || c == '{') {\n                stack.push(c);\n            } else {\n                if (stack.isEmpty()) return false;\n                char open = stack.pop();\n                if ((c == ')' && open != '(') || (c == ']' && open != '[') || (c == '}' && open != '{')) return false;\n            }\n        }\n        return stack.isEmpty();\n    }\n}",
+        "dryRun": "For s = \"{[]}\": push '{', push '[', ']' matches '[' so pop, '}' matches '{' so pop. The stack is empty, so return true.",
+        "timeComplexity": "O(n)",
+        "spaceComplexity": "O(n)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": ["()[]{}"]
+      },
+      {
+        "input": ["(]"]
+      },
+      {
+        "input": ["{[]}"]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Best Time to Buy and Sell Stock",
+    "subject": "DSA",
+    "difficulty": "EASY",
+    "description": "You are given an array prices where prices[i] is the price of a stock on day i. Choose one day to buy and a later day to sell. Return the maximum profit you can make. If no profit is possible, return 0.",
+    "examples": [
+      {
+        "input": "prices = [7, 1, 5, 3, 6, 4]",
+        "output": "5",
+        "explanation": "Buy on day 2 at price 1 and sell on day 5 at price 6 for a profit of 5."
+      }
+    ],
+    "constraints": ["1 <= prices.length <= 10^5", "0 <= prices[i] <= 10^4"],
+    "tags": ["Array", "Greedy"],
+    "functionName": "maxProfit",
+    "starterCode": "function maxProfit(prices) {\n  // Return the maximum profit.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Try Every Buy and Sell Pair",
+        "approach": "For every buy day i and every later sell day j, compute prices[j] - prices[i] and keep the largest value, starting from 0.",
+        "code": "class Solution {\n    public int maxProfit(int[] prices) {\n        int best = 0;\n        for (int i = 0; i < prices.length; i++) {\n            for (int j = i + 1; j < prices.length; j++) {\n                best = Math.max(best, prices[j] - prices[i]);\n            }\n        }\n        return best;\n    }\n}",
+        "dryRun": "For prices = [7, 1, 5, 3, 6, 4]: the best pair is buy at 1 and sell at 6, giving 5.",
+        "timeComplexity": "O(n^2)",
+        "spaceComplexity": "O(1)"
+      },
+      {
+        "title": "Optimal — Track the Minimum Price So Far",
+        "approach": "Scan once while remembering the lowest price seen so far. At each day, the best profit if we sell today is price - minPrice.",
+        "code": "class Solution {\n    public int maxProfit(int[] prices) {\n        int minPrice = Integer.MAX_VALUE;\n        int best = 0;\n        for (int price : prices) {\n            minPrice = Math.min(minPrice, price);\n            best = Math.max(best, price - minPrice);\n        }\n        return best;\n    }\n}",
+        "dryRun": "For prices = [7, 1, 5, 3, 6, 4]: minPrice goes 7, 1, 1, 1, 1, 1 and profits are 0, 0, 4, 2, 5, 3. The maximum is 5.",
+        "timeComplexity": "O(n)",
+        "spaceComplexity": "O(1)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": [[7, 1, 5, 3, 6, 4]]
+      },
+      {
+        "input": [[7, 6, 4, 3, 1]]
+      },
+      {
+        "input": [[2, 4, 1]]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Contains Duplicate",
+    "subject": "DSA",
+    "difficulty": "EASY",
+    "description": "Given an integer array nums, return true if any value appears at least twice in the array, and return false if every element is distinct.",
+    "examples": [
+      {
+        "input": "nums = [1, 2, 3, 1]",
+        "output": "true",
+        "explanation": "The value 1 appears twice."
+      },
+      {
+        "input": "nums = [1, 2, 3, 4]",
+        "output": "false",
+        "explanation": "All elements are distinct."
+      }
+    ],
+    "constraints": ["1 <= nums.length <= 10^5", "-10^9 <= nums[i] <= 10^9"],
+    "tags": ["Array", "Hash Table"],
+    "functionName": "containsDuplicate",
+    "starterCode": "function containsDuplicate(nums) {\n  // Return true if any value appears at least twice.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Compare Every Pair",
+        "approach": "Compare every pair of elements. If any two are equal, a duplicate exists.",
+        "code": "class Solution {\n    public boolean containsDuplicate(int[] nums) {\n        for (int i = 0; i < nums.length; i++) {\n            for (int j = i + 1; j < nums.length; j++) {\n                if (nums[i] == nums[j]) return true;\n            }\n        }\n        return false;\n    }\n}",
+        "dryRun": "For nums = [1, 2, 3, 1]: the pair at indices (0, 3) has equal values 1 and 1, so return true.",
+        "timeComplexity": "O(n^2)",
+        "spaceComplexity": "O(1)"
+      },
+      {
+        "title": "Optimal — Hash Set",
+        "approach": "Insert each value into a hash set. If the value is already in the set, a duplicate has been found.",
+        "code": "import java.util.*;\n\nclass Solution {\n    public boolean containsDuplicate(int[] nums) {\n        Set<Integer> seen = new HashSet<>();\n        for (int value : nums) {\n            if (!seen.add(value)) return true;\n        }\n        return false;\n    }\n}",
+        "dryRun": "For nums = [1, 2, 3, 1]: add 1, 2, 3. Adding 1 again fails because it is already present, so return true.",
+        "timeComplexity": "O(n)",
+        "spaceComplexity": "O(n)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": [[1, 2, 3, 1]]
+      },
+      {
+        "input": [[1, 2, 3, 4]]
+      },
+      {
+        "input": [[1, 1, 1, 3, 3, 4, 3, 2, 4, 2]]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Climbing Stairs",
+    "subject": "DSA",
+    "difficulty": "EASY",
+    "description": "You are climbing a staircase with n steps. Each time you can climb either 1 or 2 steps. Return the number of distinct ways to reach the top.",
+    "examples": [
+      {
+        "input": "n = 3",
+        "output": "3",
+        "explanation": "The ways are 1+1+1, 1+2 and 2+1."
+      }
+    ],
+    "constraints": ["1 <= n <= 45"],
+    "tags": ["Dynamic Programming", "Math"],
+    "functionName": "climbStairs",
+    "starterCode": "function climbStairs(n) {\n  // Return the number of distinct ways to reach step n.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Plain Recursion",
+        "approach": "The number of ways to reach step n equals the ways to reach step n-1 plus the ways to reach step n-2. Recurse directly with base cases n <= 1 returning 1.",
+        "code": "class Solution {\n    public int climbStairs(int n) {\n        if (n <= 1) return 1;\n        return climbStairs(n - 1) + climbStairs(n - 2);\n    }\n}",
+        "dryRun": "For n = 3: f(3) = f(2) + f(1) = (f(1) + f(0)) + 1 = (1 + 1) + 1 = 3.",
+        "timeComplexity": "O(2^n)",
+        "spaceComplexity": "O(n)"
+      },
+      {
+        "title": "Optimal — Bottom-Up DP with Two Variables",
+        "approach": "Only the previous two values are needed, so iterate from 2 up to n keeping two running values instead of the whole table.",
+        "code": "class Solution {\n    public int climbStairs(int n) {\n        int a = 1, b = 1;\n        for (int i = 2; i <= n; i++) {\n            int c = a + b;\n            a = b;\n            b = c;\n        }\n        return b;\n    }\n}",
+        "dryRun": "For n = 3: start a = 1, b = 1. i = 2 gives c = 2, so a = 1, b = 2. i = 3 gives c = 3, so a = 2, b = 3. Return 3.",
+        "timeComplexity": "O(n)",
+        "spaceComplexity": "O(1)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": [2]
+      },
+      {
+        "input": [3]
+      },
+      {
+        "input": [10]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Longest Substring Without Repeating Characters",
+    "subject": "DSA",
+    "difficulty": "MEDIUM",
+    "description": "Given a string s, return the length of the longest substring that contains no repeating characters.",
+    "examples": [
+      {
+        "input": "s = \"abcabcbb\"",
+        "output": "3",
+        "explanation": "The longest substring without repeats is \"abc\", with length 3."
+      }
+    ],
+    "constraints": [
+      "0 <= s.length <= 5 * 10^4",
+      "s consists of English letters, digits, symbols and spaces (ASCII)."
+    ],
+    "tags": ["String", "Sliding Window", "Hash Table"],
+    "functionName": "lengthOfLongestSubstring",
+    "starterCode": "function lengthOfLongestSubstring(s) {\n  // Return the length of the longest substring without repeating characters.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Expand From Every Start",
+        "approach": "For each starting index, extend the substring one character at a time using a set, and stop when a character repeats. Track the longest length seen.",
+        "code": "import java.util.*;\n\nclass Solution {\n    public int lengthOfLongestSubstring(String s) {\n        int best = 0;\n        for (int i = 0; i < s.length(); i++) {\n            Set<Character> seen = new HashSet<>();\n            for (int j = i; j < s.length(); j++) {\n                if (!seen.add(s.charAt(j))) break;\n                best = Math.max(best, j - i + 1);\n            }\n        }\n        return best;\n    }\n}",
+        "dryRun": "For s = \"abcabcbb\": starting at index 0 the substring grows to \"abc\" and stops when 'a' repeats, giving 3. No other start produces a longer one, so return 3.",
+        "timeComplexity": "O(n^2)",
+        "spaceComplexity": "O(min(n, m)) where m is the alphabet size"
+      },
+      {
+        "title": "Optimal — Sliding Window with Last Seen Index",
+        "approach": "Keep a window [left, right] with no repeats. Store the last index of every character. When the current character was last seen inside the window, move left just past that index. Update the best length at each step.",
+        "code": "import java.util.*;\n\nclass Solution {\n    public int lengthOfLongestSubstring(String s) {\n        int[] last = new int[128];\n        Arrays.fill(last, -1);\n        int best = 0, left = 0;\n        for (int right = 0; right < s.length(); right++) {\n            char c = s.charAt(right);\n            if (last[c] >= left) left = last[c] + 1;\n            last[c] = right;\n            best = Math.max(best, right - left + 1);\n        }\n        return best;\n    }\n}",
+        "dryRun": "For s = \"abcabcbb\": right 0..2 builds window \"abc\" (3). At right = 3, 'a' was last at 0 which is >= left, so left becomes 1 and the window is \"bca\" (3). The same happens for the next characters, and later windows shrink. The best is 3.",
+        "timeComplexity": "O(n)",
+        "spaceComplexity": "O(1)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": ["abcabcbb"]
+      },
+      {
+        "input": ["bbbbb"]
+      },
+      {
+        "input": ["pwwkew"]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Product of Array Except Self",
+    "subject": "DSA",
+    "difficulty": "MEDIUM",
+    "description": "Given an integer array nums, return an array answer where answer[i] is the product of all elements of nums except nums[i]. Solve it without using division.",
+    "examples": [
+      {
+        "input": "nums = [1, 2, 3, 4]",
+        "output": "[24, 12, 8, 6]",
+        "explanation": "For index 0 the product of the others is 2 * 3 * 4 = 24, and so on."
+      }
+    ],
+    "constraints": [
+      "2 <= nums.length <= 10^5",
+      "-30 <= nums[i] <= 30",
+      "The product of any prefix or suffix fits in a 32-bit integer.",
+      "Do not use the division operator."
+    ],
+    "tags": ["Array", "Prefix Sum"],
+    "functionName": "productExceptSelf",
+    "starterCode": "function productExceptSelf(nums) {\n  // Return the array of products of all other elements.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Multiply Everything Else",
+        "approach": "For each index i, multiply every element except the one at i.",
+        "code": "class Solution {\n    public int[] productExceptSelf(int[] nums) {\n        int n = nums.length;\n        int[] result = new int[n];\n        for (int i = 0; i < n; i++) {\n            int product = 1;\n            for (int j = 0; j < n; j++) {\n                if (j != i) product *= nums[j];\n            }\n            result[i] = product;\n        }\n        return result;\n    }\n}",
+        "dryRun": "For nums = [1, 2, 3, 4]: i = 0 gives 2*3*4 = 24, i = 1 gives 1*3*4 = 12, i = 2 gives 1*2*4 = 8, i = 3 gives 1*2*3 = 6.",
+        "timeComplexity": "O(n^2)",
+        "spaceComplexity": "O(1) extra space, excluding the output"
+      },
+      {
+        "title": "Optimal — Prefix and Suffix Products",
+        "approach": "In the first pass, result[i] stores the product of everything to the left of i. In the second pass, walk from the right keeping a running suffix product and multiply it into result[i].",
+        "code": "class Solution {\n    public int[] productExceptSelf(int[] nums) {\n        int n = nums.length;\n        int[] result = new int[n];\n        result[0] = 1;\n        for (int i = 1; i < n; i++) {\n            result[i] = result[i - 1] * nums[i - 1];\n        }\n        int suffix = 1;\n        for (int i = n - 1; i >= 0; i--) {\n            result[i] *= suffix;\n            suffix *= nums[i];\n        }\n        return result;\n    }\n}",
+        "dryRun": "For nums = [1, 2, 3, 4]: the prefix pass gives [1, 1, 2, 6]. The suffix pass: i = 3 gives 6*1 = 6 (suffix 4), i = 2 gives 2*4 = 8 (suffix 12), i = 1 gives 1*12 = 12 (suffix 24), i = 0 gives 1*24 = 24. Result is [24, 12, 8, 6].",
+        "timeComplexity": "O(n)",
+        "spaceComplexity": "O(1) extra space, excluding the output"
+      }
+    ],
+    "testCases": [
+      {
+        "input": [[1, 2, 3, 4]]
+      },
+      {
+        "input": [[-1, 1, 0, -3, 3]]
+      },
+      {
+        "input": [[2, 3]]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Number of Islands",
+    "subject": "DSA",
+    "difficulty": "MEDIUM",
+    "description": "Given an m x n grid of 1s (land) and 0s (water), return the number of islands. An island is formed by connecting adjacent land cells horizontally or vertically. You may assume all four edges of the grid are surrounded by water.",
+    "examples": [
+      {
+        "input": "grid = [[1,1,0,0,0],[1,1,0,0,0],[0,0,1,0,0],[0,0,0,1,1]]",
+        "output": "3",
+        "explanation": "The top-left block, the single cell in the middle and the bottom-right pair are three separate islands."
+      }
+    ],
+    "constraints": ["1 <= m, n <= 300", "grid[i][j] is either 0 or 1."],
+    "tags": ["Graph", "DFS", "BFS", "Matrix"],
+    "functionName": "numIslands",
+    "starterCode": "function numIslands(grid) {\n  // Return the number of islands.\n}",
+    "solutions": [
+      {
+        "title": "BFS with a Visited Array",
+        "approach": "Scan every cell. When an unvisited land cell is found, count a new island and run a BFS from it, marking every connected land cell as visited so it is not counted again.",
+        "code": "import java.util.*;\n\nclass Solution {\n    public int numIslands(int[][] grid) {\n        int m = grid.length, n = grid[0].length;\n        boolean[][] seen = new boolean[m][n];\n        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};\n        int count = 0;\n        for (int i = 0; i < m; i++) {\n            for (int j = 0; j < n; j++) {\n                if (grid[i][j] == 1 && !seen[i][j]) {\n                    count++;\n                    Deque<int[]> queue = new ArrayDeque<>();\n                    queue.add(new int[]{i, j});\n                    seen[i][j] = true;\n                    while (!queue.isEmpty()) {\n                        int[] cur = queue.poll();\n                        for (int[] d : dirs) {\n                            int r = cur[0] + d[0], c = cur[1] + d[1];\n                            if (r >= 0 && r < m && c >= 0 && c < n && grid[r][c] == 1 && !seen[r][c]) {\n                                seen[r][c] = true;\n                                queue.add(new int[]{r, c});\n                            }\n                        }\n                    }\n                }\n            }\n        }\n        return count;\n    }\n}",
+        "dryRun": "For the sample grid: the first land cell (0,0) starts BFS that visits the 2x2 block (count 1). Cell (2,2) starts a new BFS with a single cell (count 2). Cell (3,3) starts a BFS covering (3,3) and (3,4) (count 3). Return 3.",
+        "timeComplexity": "O(m * n)",
+        "spaceComplexity": "O(m * n)"
+      },
+      {
+        "title": "Optimal — In-Place DFS (Sink the Island)",
+        "approach": "When a land cell is found, count one island and run a DFS that turns every connected land cell into water. This removes the need for a separate visited array.",
+        "code": "class Solution {\n    public int numIslands(int[][] grid) {\n        int count = 0;\n        for (int i = 0; i < grid.length; i++) {\n            for (int j = 0; j < grid[0].length; j++) {\n                if (grid[i][j] == 1) {\n                    count++;\n                    sink(grid, i, j);\n                }\n            }\n        }\n        return count;\n    }\n\n    private void sink(int[][] grid, int r, int c) {\n        if (r < 0 || c < 0 || r >= grid.length || c >= grid[0].length || grid[r][c] != 1) return;\n        grid[r][c] = 0;\n        sink(grid, r + 1, c);\n        sink(grid, r - 1, c);\n        sink(grid, r, c + 1);\n        sink(grid, r, c - 1);\n    }\n}",
+        "dryRun": "For the sample grid: reaching (0,0) counts island 1 and sinks the 2x2 block. Reaching (2,2) counts island 2 and sinks it. Reaching (3,3) counts island 3 and sinks (3,3) and (3,4). Return 3.",
+        "timeComplexity": "O(m * n)",
+        "spaceComplexity": "O(m * n) in the worst case for the recursion stack"
+      }
+    ],
+    "testCases": [
+      {
+        "input": [
+          [
+            [1, 1, 1, 1, 0],
+            [1, 1, 0, 1, 0],
+            [1, 1, 0, 0, 0],
+            [0, 0, 0, 0, 0]
+          ]
+        ]
+      },
+      {
+        "input": [
+          [
+            [1, 1, 0, 0, 0],
+            [1, 1, 0, 0, 0],
+            [0, 0, 1, 0, 0],
+            [0, 0, 0, 1, 1]
+          ]
+        ]
+      },
+      {
+        "input": [
+          [
+            [1, 0, 1],
+            [0, 1, 0],
+            [1, 0, 1]
+          ]
+        ]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Coin Change",
+    "subject": "DSA",
+    "difficulty": "MEDIUM",
+    "description": "Given an array coins of distinct denominations and an integer amount, return the fewest number of coins needed to make up that amount. If it cannot be made up by any combination of the coins, return -1. You have an unlimited supply of each coin.",
+    "examples": [
+      {
+        "input": "coins = [1, 2, 5], amount = 11",
+        "output": "3",
+        "explanation": "11 = 5 + 5 + 1."
+      },
+      {
+        "input": "coins = [2], amount = 3",
+        "output": "-1",
+        "explanation": "3 cannot be formed using only coins of value 2."
+      }
+    ],
+    "constraints": [
+      "1 <= coins.length <= 12",
+      "1 <= coins[i] <= 2^31 - 1",
+      "0 <= amount <= 10^4"
+    ],
+    "tags": ["Dynamic Programming", "Array"],
+    "functionName": "coinChange",
+    "starterCode": "function coinChange(coins, amount) {\n  // Return the fewest coins needed, or -1.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Recursion Over All Choices",
+        "approach": "To make amount a, try every coin as the last coin and recursively solve for a - coin. Take the minimum over all valid choices, and return -1 if none works.",
+        "code": "class Solution {\n    public int coinChange(int[] coins, int amount) {\n        if (amount == 0) return 0;\n        if (amount < 0) return -1;\n        int best = Integer.MAX_VALUE;\n        for (int coin : coins) {\n            int sub = coinChange(coins, amount - coin);\n            if (sub >= 0) best = Math.min(best, sub + 1);\n        }\n        return best == Integer.MAX_VALUE ? -1 : best;\n    }\n}",
+        "dryRun": "For coins = [1, 2, 5], amount = 11: the recursion explores 11 -> 10, 9, 6 and so on, and finds that 5 + 5 + 1 gives 3 coins, the minimum. Many subproblems are recomputed, which makes this exponential.",
+        "timeComplexity": "O(k^amount) where k is the number of coins",
+        "spaceComplexity": "O(amount)"
+      },
+      {
+        "title": "Optimal — Bottom-Up Dynamic Programming",
+        "approach": "Let dp[a] be the fewest coins needed for amount a. Start with dp[0] = 0 and all other values set to amount + 1 (infinity). For each amount a, try every coin that fits: dp[a] = min(dp[a], dp[a - coin] + 1).",
+        "code": "import java.util.*;\n\nclass Solution {\n    public int coinChange(int[] coins, int amount) {\n        int[] dp = new int[amount + 1];\n        Arrays.fill(dp, amount + 1);\n        dp[0] = 0;\n        for (int a = 1; a <= amount; a++) {\n            for (int coin : coins) {\n                if (coin <= a) dp[a] = Math.min(dp[a], dp[a - coin] + 1);\n            }\n        }\n        return dp[amount] > amount ? -1 : dp[amount];\n    }\n}",
+        "dryRun": "For coins = [1, 2, 5], amount = 11: dp[1] = 1, dp[2] = 1, dp[3] = 2, dp[4] = 2, dp[5] = 1, dp[6] = 2, dp[7] = 2, dp[8] = 3, dp[9] = 3, dp[10] = 2, dp[11] = 3. Return 3.",
+        "timeComplexity": "O(amount * k)",
+        "spaceComplexity": "O(amount)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": [[1, 2, 5], 11]
+      },
+      {
+        "input": [[2], 3]
+      },
+      {
+        "input": [[1], 0]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Merge Intervals",
+    "subject": "DSA",
+    "difficulty": "MEDIUM",
+    "description": "Given an array of intervals where intervals[i] = [start, end], merge all overlapping intervals and return an array of the non-overlapping intervals that cover all the input intervals. Intervals that touch at an endpoint (for example [1, 4] and [4, 5]) count as overlapping. Return the result sorted by start.",
+    "examples": [
+      {
+        "input": "intervals = [[1,3],[2,6],[8,10],[15,18]]",
+        "output": "[[1,6],[8,10],[15,18]]",
+        "explanation": "Intervals [1,3] and [2,6] overlap, so they merge into [1,6]."
+      }
+    ],
+    "constraints": [
+      "1 <= intervals.length <= 10^4",
+      "intervals[i].length == 2",
+      "0 <= start <= end <= 10^4"
+    ],
+    "tags": ["Array", "Sorting"],
+    "functionName": "merge",
+    "starterCode": "function merge(intervals) {\n  // Return the merged intervals sorted by start.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Repeatedly Merge Any Overlapping Pair",
+        "approach": "Copy the intervals into a list. Repeatedly look for any two overlapping intervals, merge them into one, and restart. Stop when a full scan finds no overlap, then sort by start.",
+        "code": "import java.util.*;\n\nclass Solution {\n    public int[][] merge(int[][] intervals) {\n        List<int[]> list = new ArrayList<>();\n        for (int[] in : intervals) list.add(new int[]{in[0], in[1]});\n        boolean merged = true;\n        while (merged) {\n            merged = false;\n            outer:\n            for (int i = 0; i < list.size(); i++) {\n                for (int j = i + 1; j < list.size(); j++) {\n                    int[] a = list.get(i), b = list.get(j);\n                    if (a[0] <= b[1] && b[0] <= a[1]) {\n                        a[0] = Math.min(a[0], b[0]);\n                        a[1] = Math.max(a[1], b[1]);\n                        list.remove(j);\n                        merged = true;\n                        break outer;\n                    }\n                }\n            }\n        }\n        list.sort((x, y) -> Integer.compare(x[0], y[0]));\n        return list.toArray(new int[list.size()][]);\n    }\n}",
+        "dryRun": "For [[1,3],[2,6],[8,10],[15,18]]: [1,3] and [2,6] overlap and become [1,6]. The next scan finds no more overlaps, and the sorted result is [[1,6],[8,10],[15,18]].",
+        "timeComplexity": "O(n^3)",
+        "spaceComplexity": "O(n)"
+      },
+      {
+        "title": "Optimal — Sort and Sweep",
+        "approach": "Sort the intervals by start. Walk through them keeping a result list. If the current interval starts after the end of the last merged interval, append it. Otherwise extend the last interval's end to the larger of the two ends.",
+        "code": "import java.util.*;\n\nclass Solution {\n    public int[][] merge(int[][] intervals) {\n        Arrays.sort(intervals, (a, b) -> Integer.compare(a[0], b[0]));\n        List<int[]> result = new ArrayList<>();\n        for (int[] cur : intervals) {\n            if (result.isEmpty() || result.get(result.size() - 1)[1] < cur[0]) {\n                result.add(new int[]{cur[0], cur[1]});\n            } else {\n                int[] last = result.get(result.size() - 1);\n                last[1] = Math.max(last[1], cur[1]);\n            }\n        }\n        return result.toArray(new int[result.size()][]);\n    }\n}",
+        "dryRun": "For [[1,3],[2,6],[8,10],[15,18]] (already sorted): add [1,3]. [2,6] starts at 2 <= 3, so the last becomes [1,6]. [8,10] starts after 6, so add it. [15,18] starts after 10, so add it. Result: [[1,6],[8,10],[15,18]].",
+        "timeComplexity": "O(n log n)",
+        "spaceComplexity": "O(n)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": [
+          [
+            [1, 3],
+            [2, 6],
+            [8, 10],
+            [15, 18]
+          ]
+        ]
+      },
+      {
+        "input": [
+          [
+            [1, 4],
+            [4, 5]
+          ]
+        ]
+      },
+      {
+        "input": [
+          [
+            [1, 4],
+            [0, 4]
+          ]
+        ]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Trapping Rain Water",
+    "subject": "DSA",
+    "difficulty": "HARD",
+    "description": "Given n non-negative integers representing an elevation map where the width of each bar is 1, compute how much water it can trap after raining.",
+    "examples": [
+      {
+        "input": "height = [0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1]",
+        "output": "6",
+        "explanation": "Six units of water are trapped between the bars."
+      }
+    ],
+    "constraints": ["0 <= height.length <= 2 * 10^4", "0 <= height[i] <= 10^5"],
+    "tags": ["Array", "Two Pointers", "Dynamic Programming"],
+    "functionName": "trap",
+    "starterCode": "function trap(height) {\n  // Return the total amount of trapped water.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Max Left and Max Right for Each Bar",
+        "approach": "The water above bar i is min(maxLeft, maxRight) - height[i], where maxLeft and maxRight are the tallest bars to the left and right (including i). Compute both maxima by scanning for every i and sum the results.",
+        "code": "class Solution {\n    public int trap(int[] height) {\n        int n = height.length;\n        int water = 0;\n        for (int i = 0; i < n; i++) {\n            int leftMax = 0, rightMax = 0;\n            for (int j = 0; j <= i; j++) leftMax = Math.max(leftMax, height[j]);\n            for (int j = i; j < n; j++) rightMax = Math.max(rightMax, height[j]);\n            water += Math.min(leftMax, rightMax) - height[i];\n        }\n        return water;\n    }\n}",
+        "dryRun": "For height = [4, 2, 0, 3, 2, 5]: index 1 holds min(4,5)-2 = 2, index 2 holds 4-0 = 4, index 3 holds 4-3 = 1, index 4 holds 4-2 = 2. Total 9.",
+        "timeComplexity": "O(n^2)",
+        "spaceComplexity": "O(1)"
+      },
+      {
+        "title": "Optimal — Two Pointers",
+        "approach": "Use pointers at both ends and track the highest bar seen from each side. Always move the pointer at the smaller bar: the water above it is limited by its own side's maximum, so it can be computed immediately.",
+        "code": "class Solution {\n    public int trap(int[] height) {\n        int left = 0, right = height.length - 1;\n        int leftMax = 0, rightMax = 0;\n        int water = 0;\n        while (left < right) {\n            if (height[left] < height[right]) {\n                if (height[left] >= leftMax) leftMax = height[left];\n                else water += leftMax - height[left];\n                left++;\n            } else {\n                if (height[right] >= rightMax) rightMax = height[right];\n                else water += rightMax - height[right];\n                right--;\n            }\n        }\n        return water;\n    }\n}",
+        "dryRun": "For height = [4, 2, 0, 3, 2, 5]: height[0]=4 < height[5]=5, so leftMax = 4. Then left moves through 2, 0, 3, 2 adding 2 + 4 + 1 + 2 = 9 as each is lower than leftMax. The pointers meet and the answer is 9.",
+        "timeComplexity": "O(n)",
+        "spaceComplexity": "O(1)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": [[0, 1, 0, 2, 1, 0, 1, 3, 2, 1, 2, 1]]
+      },
+      {
+        "input": [[4, 2, 0, 3, 2, 5]]
+      },
+      {
+        "input": [[1, 2, 3]]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Median of Two Sorted Arrays",
+    "subject": "DSA",
+    "difficulty": "HARD",
+    "description": "Given two sorted arrays nums1 and nums2 of sizes m and n, return the median of the two sorted arrays as a decimal number. The optimal solution should run in O(log(min(m, n))) time.",
+    "examples": [
+      {
+        "input": "nums1 = [1, 3], nums2 = [2]",
+        "output": "2.0",
+        "explanation": "The merged array is [1, 2, 3] and the median is 2."
+      },
+      {
+        "input": "nums1 = [1, 2], nums2 = [3, 4]",
+        "output": "2.5",
+        "explanation": "The merged array is [1, 2, 3, 4] and the median is (2 + 3) / 2 = 2.5."
+      }
+    ],
+    "constraints": [
+      "0 <= m, n <= 1000",
+      "1 <= m + n <= 2000",
+      "-10^6 <= nums1[i], nums2[i] <= 10^6",
+      "Both arrays are sorted in non-decreasing order."
+    ],
+    "tags": ["Array", "Binary Search", "Divide and Conquer"],
+    "functionName": "findMedianSortedArrays",
+    "starterCode": "function findMedianSortedArrays(nums1, nums2) {\n  // Return the median of the two sorted arrays.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Merge Then Pick the Middle",
+        "approach": "Merge both sorted arrays into one sorted array, as in merge sort, and read the median from the middle position(s).",
+        "code": "class Solution {\n    public double findMedianSortedArrays(int[] nums1, int[] nums2) {\n        int m = nums1.length, n = nums2.length;\n        int[] merged = new int[m + n];\n        int i = 0, j = 0, k = 0;\n        while (i < m && j < n) {\n            merged[k++] = nums1[i] <= nums2[j] ? nums1[i++] : nums2[j++];\n        }\n        while (i < m) merged[k++] = nums1[i++];\n        while (j < n) merged[k++] = nums2[j++];\n        int total = m + n;\n        if (total % 2 == 1) return merged[total / 2];\n        return (merged[total / 2 - 1] + merged[total / 2]) / 2.0;\n    }\n}",
+        "dryRun": "For nums1 = [1, 2], nums2 = [3, 4]: merged = [1, 2, 3, 4], total = 4, so the median is (merged[1] + merged[2]) / 2 = (2 + 3) / 2 = 2.5.",
+        "timeComplexity": "O(m + n)",
+        "spaceComplexity": "O(m + n)"
+      },
+      {
+        "title": "Optimal — Binary Search on the Partition",
+        "approach": "Binary search on the shorter array to choose a cut i, which fixes a cut j in the longer array so that the left parts together hold half of all elements. The cut is correct when every left element is <= every right element, i.e. aLeft <= bRight and bLeft <= aRight. The median is then derived from the border values.",
+        "code": "class Solution {\n    public double findMedianSortedArrays(int[] a, int[] b) {\n        if (a.length > b.length) return findMedianSortedArrays(b, a);\n        int m = a.length, n = b.length;\n        int lo = 0, hi = m;\n        int half = (m + n + 1) / 2;\n        while (lo <= hi) {\n            int i = (lo + hi) / 2;\n            int j = half - i;\n            int aLeft = i == 0 ? Integer.MIN_VALUE : a[i - 1];\n            int aRight = i == m ? Integer.MAX_VALUE : a[i];\n            int bLeft = j == 0 ? Integer.MIN_VALUE : b[j - 1];\n            int bRight = j == n ? Integer.MAX_VALUE : b[j];\n            if (aLeft <= bRight && bLeft <= aRight) {\n                if ((m + n) % 2 == 1) return Math.max(aLeft, bLeft);\n                return ((double) Math.max(aLeft, bLeft) + Math.min(aRight, bRight)) / 2.0;\n            } else if (aLeft > bRight) {\n                hi = i - 1;\n            } else {\n                lo = i + 1;\n            }\n        }\n        return 0.0;\n    }\n}",
+        "dryRun": "For a = [1, 2], b = [3, 4]: m = n = 2, half = 2. Try i = 1, j = 1: aLeft = 1, aRight = 2, bLeft = 3, bRight = 4. Since bLeft (3) > aRight (2), move lo to 2. Try i = 2, j = 0: aLeft = 2, aRight = infinity, bLeft = -infinity, bRight = 3. The partition is valid and the total is even, so the median is (max(2, -inf) + min(inf, 3)) / 2 = (2 + 3) / 2 = 2.5.",
+        "timeComplexity": "O(log(min(m, n)))",
+        "spaceComplexity": "O(1)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": [[1, 3], [2]]
+      },
+      {
+        "input": [
+          [1, 2],
+          [3, 4]
+        ]
+      },
+      {
+        "input": [
+          [0, 0],
+          [0, 0]
+        ]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Longest Valid Parentheses",
+    "subject": "DSA",
+    "difficulty": "HARD",
+    "description": "Given a string s containing only the characters '(' and ')', return the length of the longest valid (well-formed) parentheses substring.",
+    "examples": [
+      {
+        "input": "s = \"(()\"",
+        "output": "2",
+        "explanation": "The longest valid substring is \"()\"."
+      },
+      {
+        "input": "s = \")()())\"",
+        "output": "4",
+        "explanation": "The longest valid substring is \"()()\"."
+      }
+    ],
+    "constraints": ["0 <= s.length <= 3 * 10^4", "s[i] is '(' or ')'."],
+    "tags": ["String", "Stack", "Dynamic Programming"],
+    "functionName": "longestValidParentheses",
+    "starterCode": "function longestValidParentheses(s) {\n  // Return the length of the longest valid parentheses substring.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Balance Count From Every Start",
+        "approach": "For each starting index, walk to the right keeping a balance (+1 for '(' and -1 for ')'). If the balance drops below 0, no longer substring from this start can be valid, so stop. Whenever the balance is exactly 0, the substring is valid and its length is a candidate.",
+        "code": "class Solution {\n    public int longestValidParentheses(String s) {\n        int best = 0;\n        for (int i = 0; i < s.length(); i++) {\n            int balance = 0;\n            for (int j = i; j < s.length(); j++) {\n                balance += s.charAt(j) == '(' ? 1 : -1;\n                if (balance < 0) break;\n                if (balance == 0) best = Math.max(best, j - i + 1);\n            }\n        }\n        return best;\n    }\n}",
+        "dryRun": "For s = \")()())\": start 0 breaks immediately. Start 1 reaches balance 0 at j = 2 (length 2) and at j = 4 (length 4), then breaks at j = 5. Later starts give at most 2. Return 4.",
+        "timeComplexity": "O(n^2)",
+        "spaceComplexity": "O(1)"
+      },
+      {
+        "title": "Optimal — Stack of Indices",
+        "approach": "Keep a stack of indices, starting with -1 as a base marker. Push the index of every '('. On ')', pop; if the stack becomes empty, push the current index as the new base, otherwise the valid length ending here is i minus the index on top of the stack.",
+        "code": "import java.util.*;\n\nclass Solution {\n    public int longestValidParentheses(String s) {\n        Deque<Integer> stack = new ArrayDeque<>();\n        stack.push(-1);\n        int best = 0;\n        for (int i = 0; i < s.length(); i++) {\n            if (s.charAt(i) == '(') {\n                stack.push(i);\n            } else {\n                stack.pop();\n                if (stack.isEmpty()) {\n                    stack.push(i);\n                } else {\n                    best = Math.max(best, i - stack.peek());\n                }\n            }\n        }\n        return best;\n    }\n}",
+        "dryRun": "For s = \")()())\": stack = [-1]. i = 0 ')': pop, stack empty, push 0. i = 1 '(': push 1. i = 2 ')': pop 1, top is 0, length 2. i = 3 '(': push 3. i = 4 ')': pop 3, top is 0, length 4. i = 5 ')': pop 0, stack empty, push 5. Best is 4.",
+        "timeComplexity": "O(n)",
+        "spaceComplexity": "O(n)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": ["(()"]
+      },
+      {
+        "input": [")()())"]
+      },
+      {
+        "input": [""]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Edit Distance",
+    "subject": "DSA",
+    "difficulty": "HARD",
+    "description": "Given two strings word1 and word2, return the minimum number of operations required to convert word1 into word2. You may insert a character, delete a character, or replace a character.",
+    "examples": [
+      {
+        "input": "word1 = \"horse\", word2 = \"ros\"",
+        "output": "3",
+        "explanation": "horse -> rorse (replace 'h' with 'r') -> rose (remove 'r') -> ros (remove 'e')."
+      }
+    ],
+    "constraints": [
+      "0 <= word1.length, word2.length <= 500",
+      "word1 and word2 consist of lowercase English letters."
+    ],
+    "tags": ["String", "Dynamic Programming"],
+    "functionName": "minDistance",
+    "starterCode": "function minDistance(word1, word2) {\n  // Return the minimum number of operations.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Recursion on Both Strings",
+        "approach": "Compare the characters at positions i and j. If they match, move both forward. Otherwise try replace, delete and insert, and take 1 plus the minimum. When one string is exhausted, the remaining characters of the other string must be inserted or deleted.",
+        "code": "class Solution {\n    public int minDistance(String word1, String word2) {\n        return solve(word1, word2, 0, 0);\n    }\n\n    private int solve(String a, String b, int i, int j) {\n        if (i == a.length()) return b.length() - j;\n        if (j == b.length()) return a.length() - i;\n        if (a.charAt(i) == b.charAt(j)) return solve(a, b, i + 1, j + 1);\n        int replace = solve(a, b, i + 1, j + 1);\n        int delete = solve(a, b, i + 1, j);\n        int insert = solve(a, b, i, j + 1);\n        return 1 + Math.min(replace, Math.min(delete, insert));\n    }\n}",
+        "dryRun": "For \"horse\" and \"ros\": 'h' != 'r', so one operation is spent (replace) and we continue with \"orse\" and \"os\". Matching 'o', then 'r' vs 's' costs another operation, and so on. The cheapest path costs 3.",
+        "timeComplexity": "O(3^(m + n))",
+        "spaceComplexity": "O(m + n)"
+      },
+      {
+        "title": "Optimal — 2D Dynamic Programming",
+        "approach": "Let dp[i][j] be the edit distance between the first i characters of word1 and the first j characters of word2. dp[i][0] = i and dp[0][j] = j. If the characters match, dp[i][j] = dp[i-1][j-1]. Otherwise dp[i][j] = 1 + min(dp[i-1][j-1], dp[i-1][j], dp[i][j-1]).",
+        "code": "class Solution {\n    public int minDistance(String word1, String word2) {\n        int m = word1.length(), n = word2.length();\n        int[][] dp = new int[m + 1][n + 1];\n        for (int i = 0; i <= m; i++) dp[i][0] = i;\n        for (int j = 0; j <= n; j++) dp[0][j] = j;\n        for (int i = 1; i <= m; i++) {\n            for (int j = 1; j <= n; j++) {\n                if (word1.charAt(i - 1) == word2.charAt(j - 1)) {\n                    dp[i][j] = dp[i - 1][j - 1];\n                } else {\n                    dp[i][j] = 1 + Math.min(dp[i - 1][j - 1], Math.min(dp[i - 1][j], dp[i][j - 1]));\n                }\n            }\n        }\n        return dp[m][n];\n    }\n}",
+        "dryRun": "For \"horse\" and \"ros\": the table is filled row by row using the recurrence, and the bottom-right cell dp[5][3] ends up as 3.",
+        "timeComplexity": "O(m * n)",
+        "spaceComplexity": "O(m * n)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": ["horse", "ros"]
+      },
+      {
+        "input": ["intention", "execution"]
+      },
+      {
+        "input": ["", "a"]
+      }
+    ],
+    "isActive": true
+  },
+  {
+    "title": "Sliding Window Maximum",
+    "subject": "DSA",
+    "difficulty": "HARD",
+    "description": "You are given an integer array nums and a window size k. The window slides from the far left of the array to the far right, moving one position at a time. Return an array containing the maximum value in each window position.",
+    "examples": [
+      {
+        "input": "nums = [1, 3, -1, -3, 5, 3, 6, 7], k = 3",
+        "output": "[3, 3, 5, 5, 6, 7]",
+        "explanation": "The windows are [1,3,-1], [3,-1,-3], [-1,-3,5], [-3,5,3], [5,3,6] and [3,6,7], with maxima 3, 3, 5, 5, 6, 7."
+      }
+    ],
+    "constraints": [
+      "1 <= nums.length <= 10^5",
+      "-10^4 <= nums[i] <= 10^4",
+      "1 <= k <= nums.length"
+    ],
+    "tags": ["Array", "Sliding Window", "Deque"],
+    "functionName": "maxSlidingWindow",
+    "starterCode": "function maxSlidingWindow(nums, k) {\n  // Return the maximum of every window of size k.\n}",
+    "solutions": [
+      {
+        "title": "Brute Force — Scan Each Window",
+        "approach": "For every window start index, scan its k elements and record the maximum.",
+        "code": "class Solution {\n    public int[] maxSlidingWindow(int[] nums, int k) {\n        int n = nums.length;\n        int[] result = new int[n - k + 1];\n        for (int i = 0; i <= n - k; i++) {\n            int max = nums[i];\n            for (int j = i + 1; j < i + k; j++) {\n                max = Math.max(max, nums[j]);\n            }\n            result[i] = max;\n        }\n        return result;\n    }\n}",
+        "dryRun": "For nums = [1, 3, -1, -3, 5, 3, 6, 7], k = 3: the windows give 3, 3, 5, 5, 6, 7 after scanning three elements each time.",
+        "timeComplexity": "O(n * k)",
+        "spaceComplexity": "O(1) extra space, excluding the output"
+      },
+      {
+        "title": "Optimal — Monotonic Deque",
+        "approach": "Keep a deque of indices whose values are in decreasing order. For each new index, drop the front if it left the window, drop smaller values from the back, then push the current index. The front of the deque is always the maximum of the current window.",
+        "code": "import java.util.*;\n\nclass Solution {\n    public int[] maxSlidingWindow(int[] nums, int k) {\n        int n = nums.length;\n        int[] result = new int[n - k + 1];\n        Deque<Integer> dq = new ArrayDeque<>();\n        for (int i = 0; i < n; i++) {\n            if (!dq.isEmpty() && dq.peekFirst() <= i - k) dq.pollFirst();\n            while (!dq.isEmpty() && nums[dq.peekLast()] < nums[i]) dq.pollLast();\n            dq.offerLast(i);\n            if (i >= k - 1) result[i - k + 1] = nums[dq.peekFirst()];\n        }\n        return result;\n    }\n}",
+        "dryRun": "For nums = [1, 3, -1, -3, 5, 3, 6, 7], k = 3: after index 2 the deque holds indices [1, 2] (values 3, -1), so the first answer is 3. After index 3 the front is still index 1, giving 3. At index 4 the value 5 removes everything smaller, so the deque is [4] and the answer is 5. Continuing gives 5, 6, 7. Result: [3, 3, 5, 5, 6, 7].",
+        "timeComplexity": "O(n)",
+        "spaceComplexity": "O(k)"
+      }
+    ],
+    "testCases": [
+      {
+        "input": [[1, 3, -1, -3, 5, 3, 6, 7], 3]
+      },
+      {
+        "input": [[1], 1]
+      },
+      {
+        "input": [[9, 11], 2]
+      }
+    ],
+    "isActive": true
+  }
+]

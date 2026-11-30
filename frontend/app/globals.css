@@ -24,3 +24,12 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+.interview-shared-editor .monaco-editor .cursor {
+  background-color: var(--interview-local-cursor-color) !important;
+  border-color: var(--interview-local-cursor-color) !important;
+}
+
+.interview-shared-editor .monaco-editor .selected-text {
+  background-color: var(--interview-local-selection-color) !important;
+}

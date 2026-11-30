@@ -6,8 +6,14 @@ import {
   useRef,
   useState,
 } from "react";
+import type { CSSProperties } from "react";
 import type { editor as MonacoEditor } from "monaco-editor";
 import * as Y from "yjs";
+import {
+  Awareness,
+  applyAwarenessUpdate,
+  encodeAwarenessUpdate,
+} from "y-protocols/awareness";
 import { MonacoBinding } from "y-monaco";
 import type { Socket } from "socket.io-client";
 import { API_BASE_URL } from "@/app/lib/auth";
@@ -48,6 +54,9 @@ type Props = {
   socket: Socket | null;
   initialSelectedQuestion: InterviewQuestion | null;
   disabled: boolean;
+  currentUserId: string;
+  peerInterview: boolean;
+  roundState: InterviewRoundState | null;
   previewMode?: boolean;
 };
 
@@ -61,6 +70,10 @@ type ExpectedResultsResponse = {
   expectedOutputs?: unknown[];
 };
 
+type ResizablePanelStyle = CSSProperties & {
+  "--left-column-size": string;
+};
+
 type TestResult = {
   passed: boolean;
   input: unknown[];
@@ -69,12 +82,31 @@ type TestResult = {
   status: string;
 };
 
+export type InterviewRoundState = {
+  roundNumber: number;
+  solverId: string;
+  interviewerId: string;
+  questionId: string | null;
+  status: "WAITING" | "ACTIVE";
+  scores: {
+    userId: string;
+    points: number;
+    solvedCount: number;
+  }[];
+};
+
 const supportedLanguages: { value: RunLanguage; label: string }[] = [
   { value: "javascript", label: "JavaScript" },
   { value: "python", label: "Python" },
   { value: "java", label: "Java" },
   { value: "cpp", label: "C++" },
 ];
+
+const collaboratorColors = {
+  solver: "#38bdf8",
+  interviewer: "#c084fc",
+  participant: "#fbbf24",
+} as const;
 
 function stableStringify(value: unknown): string {
   if (Array.isArray(value)) {
@@ -185,12 +217,16 @@ export default function InterviewQuestionPanel({
   socket,
   initialSelectedQuestion,
   disabled,
+  currentUserId,
+  peerInterview,
+  roundState,
   previewMode = false,
 }: Props) {
   const [questions, setQuestions] = useState<InterviewQuestion[]>([]);
   const [socketSelectedQuestion, setSocketSelectedQuestion] =
     useState<InterviewQuestion | null>(null);
   const [editorReady, setEditorReady] = useState(false);
+  const [workspaceSynced, setWorkspaceSynced] = useState(false);
   const [runningTests, setRunningTests] = useState(false);
   const [testResults, setTestResults] = useState<TestResult[]>([]);
   const [customTestCasesJson, setCustomTestCasesJson] = useState("");
@@ -200,18 +236,138 @@ export default function InterviewQuestionPanel({
   >(null);
   const [language, setLanguage] = useState<RunLanguage>("javascript");
   const [leftTab, setLeftTab] = useState<
-    "DESCRIPTION" | "SOLUTIONS" | "QUESTIONS"
-  >("DESCRIPTION");
+    "DESCRIPTION" | "RULES" | "POINTS" | "SOLUTIONS" | "QUESTIONS"
+  >(peerInterview ? "RULES" : "DESCRIPTION");
+  const [leftColumnRatio, setLeftColumnRatio] = useState(1);
   const [difficulty, setDifficulty] = useState("ALL");
   const effectiveDifficulty =
     fixedDifficulty ?? (difficulty === "ALL" ? undefined : difficulty);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [roundCompletionNotice, setRoundCompletionNotice] = useState<{
+    roundNumber: number;
+    pointsEarned: number;
+  } | null>(null);
+  const [completionModalDismissed, setCompletionModalDismissed] =
+    useState(false);
+  const layoutRef = useRef<HTMLElement | null>(null);
+  const completionModalRef = useRef<HTMLElement | null>(null);
+  const previousRoundStateRef = useRef(roundState);
+  const awarenessRef = useRef<Awareness | null>(null);
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const documentRef = useRef<Y.Doc | null>(null);
   const bindingRef = useRef<MonacoBinding | null>(null);
-  const selectedQuestion = socketSelectedQuestion ?? initialSelectedQuestion;
-  const editorReadOnly = disabled && !previewMode;
+  const initializedQuestionRef = useRef<string | null>(null);
+  const isPeerRound = peerInterview && roundState !== null && !previewMode;
+  const selectedQuestion =
+    isPeerRound && roundState?.status === "WAITING"
+      ? null
+      : socketSelectedQuestion ?? initialSelectedQuestion;
+  const isInterviewer =
+    isPeerRound && currentUserId === roundState?.interviewerId;
+  const isAssignedSolver =
+    isPeerRound && currentUserId === roundState?.solverId;
+  const isSolver =
+    isAssignedSolver && roundState?.status === "ACTIVE";
+  const localCollaboratorRole =
+    roundState?.solverId === currentUserId
+      ? "solver"
+      : roundState?.interviewerId === currentUserId
+        ? "interviewer"
+        : "participant";
+  const partnerCollaboratorRole =
+    localCollaboratorRole === "solver"
+      ? "interviewer"
+      : localCollaboratorRole === "interviewer"
+        ? "solver"
+        : "participant";
+  const localCollaboratorRoleRef = useRef(localCollaboratorRole);
+  const localCursorColor = collaboratorColors[localCollaboratorRole];
+  const partnerCursorColor = collaboratorColors[partnerCollaboratorRole];
+  const canSelectQuestions =
+    !isPeerRound || (isInterviewer && roundState?.status === "WAITING");
+  const editorReadOnly = previewMode
+    ? false
+    : disabled || (peerInterview && roundState?.status !== "ACTIVE");
+  const solverControlsDisabled =
+    editorReadOnly || (isPeerRound && !isSolver);
+  const canViewSolutions = !isPeerRound || isInterviewer;
+  const canShowQuestionList = !isPeerRound || isInterviewer;
+  const activeLeftTab =
+    isPeerRound && roundState
+      ? !isInterviewer && leftTab === "SOLUTIONS"
+        ? "DESCRIPTION"
+        : isInterviewer &&
+            roundState.status === "WAITING" &&
+            leftTab !== "RULES" &&
+            leftTab !== "POINTS"
+          ? "QUESTIONS"
+          : roundState.status === "ACTIVE" && leftTab === "QUESTIONS"
+            ? "DESCRIPTION"
+            : leftTab
+      : leftTab;
+  const leftColumnPercent = Math.round(
+    (leftColumnRatio / (1 + leftColumnRatio)) * 100,
+  );
+  const isCompletionModalOpen =
+    roundCompletionNotice !== null && !completionModalDismissed;
+
+  useEffect(() => {
+    const previousRound = previousRoundStateRef.current;
+    if (
+      previousRound?.status === "ACTIVE" &&
+      previousRound.solverId === currentUserId &&
+      roundState?.status === "WAITING" &&
+      roundState.roundNumber === previousRound.roundNumber + 1
+    ) {
+      const previousPoints =
+        previousRound.scores.find((score) => score.userId === currentUserId)
+          ?.points ?? 0;
+      const updatedPoints =
+        roundState.scores.find((score) => score.userId === currentUserId)
+          ?.points ?? previousPoints;
+
+      setRoundCompletionNotice({
+        roundNumber: previousRound.roundNumber,
+        pointsEarned: Math.max(0, updatedPoints - previousPoints),
+      });
+      setCompletionModalDismissed(false);
+      setLeftTab("QUESTIONS");
+    }
+
+    previousRoundStateRef.current = roundState;
+  }, [currentUserId, roundState]);
+
+  useEffect(() => {
+    if (isCompletionModalOpen) completionModalRef.current?.focus();
+  }, [isCompletionModalOpen]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (
+      !isPeerRound ||
+      !isSolver ||
+      !selectedQuestion ||
+      !editorReady ||
+      !workspaceSynced ||
+      !editor ||
+      initializedQuestionRef.current === selectedQuestion._id
+    ) {
+      return;
+    }
+
+    if (!editor.getValue().trim()) {
+      editor.setValue(makeStarterCode(selectedQuestion, language));
+    }
+    initializedQuestionRef.current = selectedQuestion._id;
+  }, [
+    editorReady,
+    isPeerRound,
+    isSolver,
+    language,
+    selectedQuestion,
+    workspaceSynced,
+  ]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -221,7 +377,7 @@ export default function InterviewQuestionPanel({
         setLoading(true);
         setError("");
 
-        const query = new URLSearchParams({ subject });
+        const query = new URLSearchParams({ subject, sessionId });
         if (effectiveDifficulty) query.set("difficulty", effectiveDifficulty);
 
         const response = await fetch(
@@ -252,7 +408,7 @@ export default function InterviewQuestionPanel({
 
     void loadQuestions();
     return () => controller.abort();
-  }, [effectiveDifficulty, subject]);
+  }, [effectiveDifficulty, sessionId, subject]);
 
   useEffect(() => {
     if (!socket) return;
@@ -264,6 +420,9 @@ export default function InterviewQuestionPanel({
     }) => {
       if (data.sessionId !== sessionId) return;
       setSocketSelectedQuestion(data.question);
+      setWorkspaceSynced(false);
+      initializedQuestionRef.current = null;
+      setRoundCompletionNotice(null);
       const selectedLanguage = data.language ?? language;
       setLanguage(selectedLanguage);
       setLeftTab("DESCRIPTION");
@@ -284,13 +443,24 @@ export default function InterviewQuestionPanel({
     const handleWorkspaceError = (data: { message: string }) => {
       setError(data.message);
     };
+    const handleRoundState = (data: {
+      sessionId: string;
+      roundState: InterviewRoundState | null;
+    }) => {
+      if (data.sessionId === sessionId && data.roundState?.status === "WAITING") {
+        setSocketSelectedQuestion(null);
+        setWorkspaceSynced(false);
+      }
+    };
 
     socket.on("interview:question-selected", handleQuestionSelected);
+    socket.on("interview:round-state", handleRoundState);
     socket.on("interview:language-selected", handleLanguageSelected);
     socket.on("interview:question-error", handleQuestionError);
     socket.on("interview:workspace-error", handleWorkspaceError);
     return () => {
       socket.off("interview:question-selected", handleQuestionSelected);
+      socket.off("interview:round-state", handleRoundState);
       socket.off("interview:language-selected", handleLanguageSelected);
       socket.off("interview:question-error", handleQuestionError);
       socket.off("interview:workspace-error", handleWorkspaceError);
@@ -306,7 +476,101 @@ export default function InterviewQuestionPanel({
 
     const doc = new Y.Doc();
     const sharedText = doc.getText("code");
+    const awareness = new Awareness(doc);
     let isSynced = false;
+    awarenessRef.current = awareness;
+
+    const styles = document.createElement("style");
+    document.head.appendChild(styles);
+    const renderRemoteSelections = () => {
+      const rules: string[] = [];
+      awareness.getStates().forEach((state, clientId) => {
+        if (clientId === awareness.clientID) return;
+        const role = state.user?.role;
+        const color =
+          role === "solver"
+            ? collaboratorColors.solver
+            : role === "interviewer"
+              ? collaboratorColors.interviewer
+              : collaboratorColors.participant;
+        rules.push(`
+          .yRemoteSelection-${clientId} {
+            background-color: ${color}40 !important;
+          }
+          .yRemoteSelectionHead-${clientId} {
+            position: absolute;
+            border-left: ${color} solid 2px;
+            border-top: ${color} solid 2px;
+            border-bottom: ${color} solid 2px;
+            height: 100%;
+            box-sizing: border-box;
+          }
+        `);
+      });
+      styles.textContent = rules.join("\n");
+    };
+
+    const publishAwareness = (
+      changes: { added: number[]; updated: number[]; removed: number[] },
+      origin: unknown,
+    ) => {
+      if (origin === "remote" || !socket.connected) return;
+      const changedClients = [
+        ...changes.added,
+        ...changes.updated,
+        ...changes.removed,
+      ];
+      if (changedClients.length === 0) return;
+      socket.emit("interview:awareness-update", {
+        sessionId,
+        update: Array.from(
+          encodeAwarenessUpdate(awareness, changedClients),
+        ),
+      });
+    };
+    const handleAwarenessUpdate = (data: {
+      sessionId: string;
+      update: number[];
+    }) => {
+      if (
+        data.sessionId !== sessionId ||
+        !Array.isArray(data.update) ||
+        data.update.length === 0 ||
+        data.update.length > 100000 ||
+        !data.update.every(
+          (byte) =>
+            Number.isInteger(byte) && byte >= 0 && byte <= 255,
+        )
+      ) {
+        return;
+      }
+      try {
+        applyAwarenessUpdate(
+          awareness,
+          new Uint8Array(data.update),
+          "remote",
+        );
+      } catch (awarenessError) {
+        console.error("Could not apply collaborator cursor update:", awarenessError);
+        setError("Could not synchronize collaborator cursor highlights.");
+      }
+    };
+    const sendLocalAwareness = () => {
+      if (!socket.connected || !awareness.getLocalState()) return;
+      socket.emit("interview:awareness-update", {
+        sessionId,
+        update: Array.from(
+          encodeAwarenessUpdate(awareness, [awareness.clientID]),
+        ),
+      });
+    };
+    const handleAwarenessSyncRequest = (data: { sessionId: string }) => {
+      if (data.sessionId === sessionId) sendLocalAwareness();
+    };
+    const requestAwarenessSync = () => {
+      sendLocalAwareness();
+      socket.emit("interview:awareness-sync-request", { sessionId });
+    };
 
     const handleLocalUpdate = (update: Uint8Array, origin: unknown) => {
       if (!isSynced || origin === "remote") return;
@@ -324,9 +588,11 @@ export default function InterviewQuestionPanel({
           sharedText,
           model,
           new Set([editor]),
+          awareness,
         );
       }
       isSynced = true;
+      setWorkspaceSynced(true);
     };
     const handleRemoteUpdate = (data: {
       sessionId: string;
@@ -336,27 +602,56 @@ export default function InterviewQuestionPanel({
       Y.applyUpdate(doc, new Uint8Array(data.update), "remote");
     };
 
+    awareness.on("update", publishAwareness);
+    awareness.on("change", renderRemoteSelections);
+    awareness.setLocalStateField("user", {
+      role: localCollaboratorRoleRef.current,
+    });
     documentRef.current = doc;
     doc.on("update", handleLocalUpdate);
     socket.on("interview:code-sync", handleSync);
     socket.on("interview:code-update", handleRemoteUpdate);
+    socket.on("interview:awareness-update", handleAwarenessUpdate);
+    socket.on(
+      "interview:awareness-sync-request",
+      handleAwarenessSyncRequest,
+    );
+    socket.on("connect", requestAwarenessSync);
     if (socket.connected) {
       socket.emit("interview:code-sync-request", { sessionId });
+      requestAwarenessSync();
     }
 
     return () => {
       socket.off("interview:code-sync", handleSync);
       socket.off("interview:code-update", handleRemoteUpdate);
+      socket.off("interview:awareness-update", handleAwarenessUpdate);
+      socket.off(
+        "interview:awareness-sync-request",
+        handleAwarenessSyncRequest,
+      );
+      socket.off("connect", requestAwarenessSync);
       doc.off("update", handleLocalUpdate);
       bindingRef.current?.destroy();
       bindingRef.current = null;
+      awareness.destroy();
+      awarenessRef.current = null;
+      styles.remove();
       doc.destroy();
       if (documentRef.current === doc) documentRef.current = null;
     };
   }, [disabled, editorReady, sessionId, socket]);
 
+  useEffect(() => {
+    localCollaboratorRoleRef.current = localCollaboratorRole;
+    awarenessRef.current?.setLocalStateField("user", {
+      role: localCollaboratorRole,
+    });
+  }, [localCollaboratorRole]);
+
   function selectQuestion(question: InterviewQuestion) {
     if (disabled && !previewMode) return;
+    if (isPeerRound && !canSelectQuestions) return;
     if (previewMode) {
       setSocketSelectedQuestion(question);
       editorRef.current?.setValue(makeStarterCode(question, language));
@@ -372,13 +667,16 @@ export default function InterviewQuestionPanel({
     }
 
     setError("");
+    setRoundCompletionNotice(null);
     setLeftTab("DESCRIPTION");
     socket.emit("interview:select-question", {
       sessionId,
       questionId: question._id,
       language,
     });
-    editorRef.current?.setValue(makeStarterCode(question, language));
+    if (!isPeerRound) {
+      editorRef.current?.setValue(makeStarterCode(question, language));
+    }
   }
 
   function selectLanguage(nextLanguage: RunLanguage) {
@@ -482,6 +780,19 @@ export default function InterviewQuestionPanel({
         });
         setTestResults([...results]);
         if (execution.status !== "Accepted") break;
+      }
+      if (
+        runType === "BUILT_IN" &&
+        results.length === inputs.length &&
+        results.every((result) => result.passed) &&
+        isPeerRound &&
+        isSolver &&
+        selectedQuestion
+      ) {
+        socket?.emit("interview:question-solved", {
+          sessionId,
+          questionId: selectedQuestion._id,
+        });
       }
     } catch (testError) {
       setError(
@@ -597,55 +908,100 @@ export default function InterviewQuestionPanel({
 
   return (
     <section
+      ref={layoutRef}
       aria-labelledby="interview-question-heading"
-      className="mt-0 grid min-h-[calc(100vh-6rem)] flex-1 gap-2 rounded-xl border border-white/10 bg-[#242424] p-2 text-white xl:min-h-0 xl:grid-cols-[minmax(20rem,1fr)_minmax(0,1fr)]"
+      style={
+        {
+          "--left-column-size": `${leftColumnRatio}fr`,
+        } as ResizablePanelStyle
+      }
+      className="mt-0 grid min-h-[calc(100vh-6rem)] flex-1 gap-2 rounded-xl border border-white/10 bg-[#242424] p-2 text-white xl:min-h-0 xl:grid-cols-[minmax(18rem,var(--left-column-size))_12px_minmax(26rem,1fr)] xl:gap-0"
     >
-      <div className="flex min-h-[36rem] min-w-0 flex-col overflow-hidden rounded-lg border border-slate-700 bg-[#252526] xl:min-h-0">
+      <div
+        inert={isCompletionModalOpen}
+        aria-hidden={isCompletionModalOpen}
+        className="flex min-h-[36rem] min-w-0 flex-col overflow-hidden rounded-lg border border-slate-700 bg-[#252526] xl:min-h-0"
+      >
         <div className="flex min-h-11 items-center justify-between border-b border-slate-700 px-4">
           <div
             role="tablist"
             aria-label="Interview problem panels"
-            className="flex h-full items-stretch gap-5"
+            className="flex h-full items-stretch gap-4 overflow-x-auto"
           >
             <button
               type="button"
               role="tab"
-              aria-selected={leftTab === "DESCRIPTION"}
+              aria-selected={activeLeftTab === "DESCRIPTION"}
               onClick={() => setLeftTab("DESCRIPTION")}
               className={`border-b-2 text-sm ${
-                leftTab === "DESCRIPTION"
+                activeLeftTab === "DESCRIPTION"
                   ? "border-blue-500 text-white"
                   : "border-transparent text-slate-400 hover:text-white"
               }`}
             >
               Description
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={leftTab === "SOLUTIONS"}
-              onClick={() => setLeftTab("SOLUTIONS")}
-              className={`border-b-2 text-sm ${
-                leftTab === "SOLUTIONS"
-                  ? "border-blue-500 text-white"
-                  : "border-transparent text-slate-400 hover:text-white"
-              }`}
-            >
-              Solutions
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={leftTab === "QUESTIONS"}
-              onClick={() => setLeftTab("QUESTIONS")}
-              className={`border-b-2 text-sm ${
-                leftTab === "QUESTIONS"
-                  ? "border-blue-500 text-white"
-                  : "border-transparent text-slate-400 hover:text-white"
-              }`}
-            >
-              Questions
-            </button>
+            {peerInterview && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeLeftTab === "RULES"}
+                onClick={() => setLeftTab("RULES")}
+                className={`border-b-2 text-sm ${
+                  activeLeftTab === "RULES"
+                    ? "border-blue-500 text-white"
+                    : "border-transparent text-slate-400 hover:text-white"
+                }`}
+              >
+                Rules
+              </button>
+            )}
+            {peerInterview && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeLeftTab === "POINTS"}
+                onClick={() => setLeftTab("POINTS")}
+                className={`shrink-0 border-b-2 text-sm ${
+                  activeLeftTab === "POINTS"
+                    ? "border-blue-500 text-white"
+                    : "border-transparent text-slate-400 hover:text-white"
+                }`}
+              >
+                Points
+              </button>
+            )}
+            {canViewSolutions && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeLeftTab === "SOLUTIONS"}
+                onClick={() => setLeftTab("SOLUTIONS")}
+                className={`border-b-2 text-sm ${
+                  activeLeftTab === "SOLUTIONS"
+                    ? "border-blue-500 text-white"
+                    : "border-transparent text-slate-400 hover:text-white"
+                }`}
+              >
+                Solutions
+              </button>
+            )}
+            {canShowQuestionList && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeLeftTab === "QUESTIONS"}
+                onClick={() => setLeftTab("QUESTIONS")}
+                disabled={isPeerRound && !canSelectQuestions}
+                className={`border-b-2 text-sm disabled:cursor-not-allowed disabled:opacity-40 ${
+                  activeLeftTab === "QUESTIONS"
+                    ? "border-blue-500 text-white"
+                    : "border-transparent text-slate-400 hover:text-white"
+                }`}
+              >
+                Questions
+              </button>
+            )}
           </div>
           <span className="text-xs text-slate-400">
             {subject.replaceAll("_", " ")}
@@ -653,13 +1009,100 @@ export default function InterviewQuestionPanel({
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col p-4">
-          {error && (
-            <p role="alert" className="mb-3 text-sm text-red-300">
-              {error}
-            </p>
-          )}
-
-          {leftTab === "SOLUTIONS" ? (
+          {activeLeftTab === "POINTS" ? (
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-blue-300">
+                  Live scoreboard
+                </p>
+                <h2 className="mt-2 text-2xl font-semibold">Interview points</h2>
+                {roundState && (
+                  <p className="mt-2 text-sm text-slate-400">
+                    Question {roundState.roundNumber}
+                    {isAssignedSolver
+                      ? " · Your turn to solve"
+                      : isInterviewer
+                        ? " · You are interviewing"
+                        : ""}
+                  </p>
+                )}
+              </div>
+              {roundState && (
+                <div className="grid gap-3 sm:grid-cols-2" aria-label="Interview scores">
+                  {roundState.scores.map((score) => (
+                    <article
+                      key={score.userId}
+                      className="rounded-xl border border-slate-700 bg-slate-900 p-4"
+                    >
+                      <p className="text-sm text-slate-400">
+                        {score.userId === currentUserId ? "You" : "Partner"}
+                      </p>
+                      <p className="mt-1 text-2xl font-semibold text-emerald-300">
+                        {score.points} <span className="text-sm">pts</span>
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        {score.solvedCount} questions completed
+                      </p>
+                    </article>
+                  ))}
+                </div>
+              )}
+              <section>
+                <h3 className="font-semibold">Points per question</h3>
+                <div className="mt-3 grid grid-cols-3 gap-2 text-center text-sm">
+                  <p className="rounded-lg border border-slate-700 bg-slate-900 p-3">
+                    <span className="block text-slate-400">Easy</span>
+                    <strong className="mt-1 block text-emerald-300">+1</strong>
+                  </p>
+                  <p className="rounded-lg border border-slate-700 bg-slate-900 p-3">
+                    <span className="block text-slate-400">Medium</span>
+                    <strong className="mt-1 block text-amber-300">+3</strong>
+                  </p>
+                  <p className="rounded-lg border border-slate-700 bg-slate-900 p-3">
+                    <span className="block text-slate-400">Hard</span>
+                    <strong className="mt-1 block text-rose-300">+5</strong>
+                  </p>
+                </div>
+              </section>
+              <p className="text-sm leading-6 text-slate-400">
+                Points are awarded after the solver passes every built-in test.
+                Scores are also included in interview feedback and history.
+              </p>
+            </div>
+          ) : activeLeftTab === "RULES" ? (
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-blue-300">
+                  Peer interview guide
+                </p>
+                <h2 className="mt-2 text-2xl font-semibold">
+                  How this interview works
+                </h2>
+              </div>
+              <section>
+                <h3 className="font-semibold">Roles and question order</h3>
+                <ol className="mt-2 list-decimal space-y-2 pl-5 text-sm leading-6 text-slate-300">
+                  <li>The first participant solves question 1; the second participant interviews and chooses it.</li>
+                  <li>After a successful solution, the roles switch automatically for the next question.</li>
+                  <li>During an active question, both participants can edit the shared code and see the other person’s colored cursor and selection. The solver changes language and runs tests; the interviewer guides and can view solutions.</li>
+                </ol>
+              </section>
+              <p className="text-sm leading-6 text-slate-300">
+                Pass every built-in test to complete a question and advance the
+                interview. See the Points tab for live scores and point values.
+              </p>
+              {isPeerRound && roundState && (
+                <p className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-3 text-sm text-slate-300">
+                  This is question {roundState.roundNumber}.{" "}
+                  {isAssignedSolver
+                    ? "You are the assigned solver."
+                    : isInterviewer
+                      ? "You are the interviewer for this question."
+                      : "Your role is not assigned to this round."}
+                </p>
+              )}
+            </div>
+          ) : activeLeftTab === "SOLUTIONS" ? (
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto">
               <h2 className="text-xl font-semibold">
                 {selectedQuestion?.title ?? "Interview solutions"}
@@ -711,11 +1154,51 @@ export default function InterviewQuestionPanel({
                 </>
               )}
             </div>
-          ) : leftTab === "QUESTIONS" ? (
+          ) : activeLeftTab === "QUESTIONS" ? (
             <div className="min-h-0 flex-1 overflow-y-auto">
+              {isPeerRound && isInterviewer && roundState?.status === "WAITING" && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={`mb-4 rounded-xl border p-4 ${
+                    roundCompletionNotice
+                      ? "border-emerald-400/40 bg-emerald-400/10"
+                      : "border-blue-400/30 bg-blue-400/5"
+                  }`}
+                >
+                  <h3 className="font-semibold text-white">
+                    {roundCompletionNotice
+                      ? "Problem solved!"
+                      : "You are the interviewer"}
+                  </h3>
+                  {roundCompletionNotice ? (
+                    <>
+                      <p className="mt-2 text-sm leading-6 text-slate-200">
+                        You passed every built-in test for question{" "}
+                        {roundCompletionNotice.roundNumber} and earned{" "}
+                        {roundCompletionNotice.pointsEarned} point
+                        {roundCompletionNotice.pointsEarned === 1 ? "" : "s"}.
+                      </p>
+                      <p className="mt-2 text-sm leading-6 text-slate-200">
+                        It is now your turn to interview. Choose a question
+                        below to give to your opponent; they will solve it while
+                        you guide them.
+                      </p>
+                    </>
+                  ) : (
+                    <p className="mt-2 text-sm leading-6 text-slate-300">
+                      Choose a question below for your partner to solve. Your
+                      selection starts the next round, and you will be able to
+                      view the solution while they work.
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <h2 id="interview-question-heading" className="text-lg font-semibold">
-                  Choose a question
+                  {isPeerRound && isInterviewer
+                    ? "Choose a question for your partner"
+                    : "Choose a question"}
                 </h2>
                 {fixedDifficulty ? (
                   <span className="rounded-full bg-slate-700 px-3 py-1 text-xs text-slate-200">
@@ -751,7 +1234,10 @@ export default function InterviewQuestionPanel({
                       <button
                         type="button"
                         onClick={() => selectQuestion(question)}
-                        disabled={disabled && !previewMode}
+                        disabled={
+                          (disabled && !previewMode) ||
+                          (isPeerRound && !canSelectQuestions)
+                        }
                         aria-pressed={selectedQuestion?._id === question._id}
                         className={`w-full rounded-lg border p-4 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
                           selectedQuestion?._id === question._id
@@ -838,34 +1324,144 @@ export default function InterviewQuestionPanel({
           ) : (
             <div className="flex min-h-0 flex-1 flex-col items-center justify-center text-center">
               <h2 id="interview-question-heading" className="text-xl font-semibold">
-                {subject.replaceAll("_", " ")} Interview
+                {isPeerRound && isAssignedSolver
+                  ? "Waiting for your interviewer"
+                  : `${subject.replaceAll("_", " ")} Interview`}
               </h2>
               <p className="mt-2 max-w-sm text-sm text-slate-400">
-                Choose a question to view its description, examples, and constraints.
+                {isPeerRound && isSolver
+                  ? "Your interviewer will select the next question. The editor will unlock when it is ready."
+                  : "Choose a question to view its description, examples, and constraints."}
               </p>
-              <button
-                type="button"
-                onClick={() => setLeftTab("QUESTIONS")}
-                className="mt-4 rounded-lg bg-slate-700 px-4 py-2 text-sm hover:bg-slate-600"
-              >
-                Browse questions
-              </button>
+              {(!isPeerRound || isInterviewer) && (
+                <button
+                  type="button"
+                  onClick={() => setLeftTab("QUESTIONS")}
+                  disabled={isPeerRound && !canSelectQuestions}
+                  className="mt-4 rounded-lg bg-slate-700 px-4 py-2 text-sm hover:bg-slate-600 disabled:opacity-50"
+                >
+                  Browse questions
+                </button>
+              )}
             </div>
           )}
         </div>
       </div>
 
-      <div className="flex min-h-[36rem] min-w-0 flex-col overflow-hidden rounded-lg border border-slate-700 bg-[#252526] xl:min-h-0">
+      <div
+        inert={isCompletionModalOpen}
+        aria-hidden={isCompletionModalOpen}
+        role="separator"
+        aria-label="Resize interview panels"
+        aria-orientation="vertical"
+        aria-valuemin={20}
+        aria-valuemax={60}
+        aria-valuenow={leftColumnPercent}
+        aria-valuetext={`Information panel width ${leftColumnPercent}%`}
+        tabIndex={0}
+        title="Drag to resize panels, or use the arrow keys"
+        onPointerDown={(event) => {
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+          const container = layoutRef.current;
+          if (!container) return;
+
+          const bounds = container.getBoundingClientRect();
+          const computedStyle = window.getComputedStyle(container);
+          const borderLeft = parseFloat(computedStyle.borderLeftWidth);
+          const borderRight = parseFloat(computedStyle.borderRightWidth);
+          const paddingLeft = parseFloat(computedStyle.paddingLeft);
+          const paddingRight = parseFloat(computedStyle.paddingRight);
+          const contentLeft =
+            bounds.left + borderLeft + paddingLeft;
+          const contentWidth =
+            bounds.width -
+            borderLeft -
+            borderRight -
+            paddingLeft -
+            paddingRight;
+          const resizableWidth = contentWidth - 12;
+          const minimumLeftWidth = Math.max(288, resizableWidth * 0.2);
+          const maximumLeftWidth = Math.min(
+            resizableWidth - 416,
+            resizableWidth * 0.6,
+          );
+          if (maximumLeftWidth <= minimumLeftWidth) return;
+
+          const pointerLeftWidth =
+            event.clientX - contentLeft - 6;
+          const leftWidth = Math.max(
+            minimumLeftWidth,
+            Math.min(maximumLeftWidth, pointerLeftWidth),
+          );
+          setLeftColumnRatio(leftWidth / (resizableWidth - leftWidth));
+        }}
+        onPointerUp={(event) => {
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }
+        }}
+        onPointerCancel={(event) => {
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          event.preventDefault();
+          const nextPercent = Math.max(
+            20,
+            Math.min(
+              60,
+              leftColumnPercent + (event.key === "ArrowRight" ? 3 : -3),
+            ),
+          );
+          setLeftColumnRatio(nextPercent / (100 - nextPercent));
+        }}
+        className="group hidden cursor-col-resize touch-none items-center justify-center outline-none focus-visible:bg-blue-500/10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400 xl:flex"
+      >
+        <span className="h-10 w-1 rounded-full bg-slate-600 transition-colors group-hover:bg-blue-400 group-focus-visible:bg-blue-400" />
+      </div>
+
+      <div
+        inert={isCompletionModalOpen}
+        aria-hidden={isCompletionModalOpen}
+        className="flex min-h-[36rem] min-w-0 flex-col overflow-hidden rounded-lg border border-slate-700 bg-[#252526] xl:min-h-0"
+      >
         <div className="flex min-h-11 items-center justify-between border-b border-slate-700 px-4">
           <h2 className="font-semibold text-slate-100">Code</h2>
           <div className="flex items-center gap-2">
+            {isPeerRound && (
+              <div
+                className="mr-2 hidden items-center gap-3 text-xs text-slate-400 sm:flex"
+                aria-label="Collaborative editor cursor colors"
+              >
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: localCursorColor }}
+                  />
+                  You
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{ backgroundColor: partnerCursorColor }}
+                  />
+                  Partner
+                </span>
+              </div>
+            )}
             <label className="flex items-center gap-2 text-xs text-slate-400">
               Language
               <select
                 aria-label="Programming language"
                 value={language}
                 onChange={(event) => handleLanguageChange(event.target.value)}
-                disabled={editorReadOnly}
+                disabled={solverControlsDisabled}
                 className="rounded-md border border-slate-600 bg-slate-800 px-2 py-1.5 text-sm text-white disabled:opacity-50"
               >
                 {supportedLanguages.map((option) => (
@@ -879,7 +1475,7 @@ export default function InterviewQuestionPanel({
               type="button"
               onClick={() => void runTestCases()}
               disabled={
-                editorReadOnly ||
+                solverControlsDisabled ||
                 runningTests ||
                 !selectedQuestion?.testCases?.length
               }
@@ -889,7 +1485,15 @@ export default function InterviewQuestionPanel({
             </button>
           </div>
         </div>
-        <div className="min-h-[20rem] flex-1 overflow-hidden xl:min-h-0">
+        <div
+          style={
+            {
+              "--interview-local-cursor-color": localCursorColor,
+              "--interview-local-selection-color": `${localCursorColor}40`,
+            } as CSSProperties
+          }
+          className="interview-shared-editor min-h-[20rem] flex-1 overflow-hidden xl:min-h-0"
+        >
           <Editor
             height="100%"
             language={language}
@@ -950,13 +1554,13 @@ export default function InterviewQuestionPanel({
                 onChange={(event) => setCustomTestCasesJson(event.target.value)}
                 placeholder={'[\n  [[3, 0, 1]],\n  [[0, 1]]\n]'}
                 rows={3}
-                disabled={editorReadOnly || runningTests}
+                disabled={solverControlsDisabled || runningTests}
                 className="w-full resize-y rounded-md border border-slate-700 bg-[#171717] p-2 font-mono text-xs text-slate-200 placeholder:text-slate-600 disabled:opacity-50"
               />
               <button
                 type="button"
                 onClick={() => void runCustomTests()}
-                disabled={editorReadOnly || runningTests || !selectedQuestion}
+                disabled={solverControlsDisabled || runningTests || !selectedQuestion}
                 className="rounded-md bg-blue-700 px-3 py-1.5 text-xs font-medium hover:bg-blue-600 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {runningTests && testRunType === "CUSTOM"
@@ -1017,6 +1621,130 @@ export default function InterviewQuestionPanel({
           {selectedQuestion?.functionName ?? "select a question first"}
         </p>
       </div>
+      {isCompletionModalOpen && roundCompletionNotice && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-md">
+          <section
+            ref={completionModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="round-completion-title"
+            aria-describedby="round-completion-description"
+            tabIndex={-1}
+            className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-emerald-400/30 bg-[#17191f] shadow-2xl shadow-black/60 outline-none"
+          >
+            <div className="border-b border-slate-700 px-6 py-5 sm:px-8">
+              <p className="text-sm font-semibold uppercase tracking-[0.16em] text-emerald-300">
+                Excellent work
+              </p>
+              <h2
+                id="round-completion-title"
+                className="mt-2 text-2xl font-bold text-white"
+              >
+                Congratulations, you solved the problem!
+              </h2>
+              <p
+                id="round-completion-description"
+                className="mt-3 text-sm leading-6 text-slate-300"
+              >
+                You passed every built-in test for question{" "}
+                {roundCompletionNotice.roundNumber} and earned{" "}
+                {roundCompletionNotice.pointsEarned} point
+                {roundCompletionNotice.pointsEarned === 1 ? "" : "s"}. It is
+                now your turn to be the interviewer. Choose the next question
+                to give your opponent; they will solve it while you guide them.
+              </p>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-6 sm:px-8">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <h3 className="font-semibold text-white">
+                  Choose a question for your opponent
+                </h3>
+                {!fixedDifficulty && (
+                  <label className="flex items-center gap-2 text-sm text-slate-300">
+                    Difficulty
+                    <select
+                      value={difficulty}
+                      onChange={(event) => setDifficulty(event.target.value)}
+                      className="rounded-lg border border-slate-700 bg-slate-800 p-2"
+                    >
+                      <option value="ALL">All</option>
+                      <option value="EASY">Easy</option>
+                      <option value="MEDIUM">Medium</option>
+                      <option value="HARD">Hard</option>
+                    </select>
+                  </label>
+                )}
+              </div>
+              {error && (
+                <p
+                  role="alert"
+                  className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200"
+                >
+                  {error}
+                </p>
+              )}
+              {loading ? (
+                <p role="status" className="py-8 text-center text-sm text-slate-400">
+                  Loading questions...
+                </p>
+              ) : questions.length === 0 ? (
+                <p className="py-8 text-center text-sm text-slate-400">
+                  No questions are available for this interview.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {questions.map((question) => (
+                    <li key={question._id}>
+                      <button
+                        type="button"
+                        onClick={() => selectQuestion(question)}
+                        className="w-full rounded-xl border border-slate-700 bg-slate-900 p-4 text-left transition hover:border-blue-400 hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                      >
+                        <span className="block font-medium text-white">
+                          {question.title}
+                        </span>
+                        <span className="mt-2 block text-xs text-slate-400">
+                          {question.difficulty}
+                          {(question.tags ?? []).length > 0
+                            ? ` · ${(question.tags ?? []).join(", ")}`
+                            : ""}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="flex flex-col-reverse gap-3 border-t border-slate-700 bg-slate-900/60 px-6 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+              <p className="text-xs text-slate-400">
+                Selecting a question assigns it to your opponent and begins the next round.
+              </p>
+              <button
+                type="button"
+                onClick={() => setCompletionModalDismissed(true)}
+                className="shrink-0 rounded-lg px-4 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                Choose later
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+      {error && (
+        <div
+          role="alert"
+          className="fixed bottom-5 left-5 z-[80] flex max-w-md items-start gap-4 rounded-xl border border-red-400/40 bg-red-950/95 px-4 py-3 text-sm text-red-100 shadow-2xl shadow-black/50"
+        >
+          <p className="flex-1">{error}</p>
+          <button
+            type="button"
+            onClick={() => setError("")}
+            className="shrink-0 rounded px-2 py-1 text-xs font-medium text-red-200 hover:bg-red-900"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
     </section>
   );
 }

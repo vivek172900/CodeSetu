@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import InterviewSession from "../../models/interview/InterviewSession";
 import { MAX_INTERVIEW_DURATION_MINUTES } from "../../utils/interviewConstants";
+import { getInterviewRoundState } from "./interviewRoundService";
 
 function isParticipant(
   participants: mongoose.Types.ObjectId[],
@@ -53,6 +54,8 @@ export async function getInterviewRoom(
     startsAt: session.startedAt,
     endsAt: session.endedAt,
     participants: session.participants.map(String),
+    currentUserId: userId,
+    roundState: getInterviewRoundState(session),
     maxDurationMinutes: MAX_INTERVIEW_DURATION_MINUTES,
   };
 }

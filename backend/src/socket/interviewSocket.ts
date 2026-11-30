@@ -3,9 +3,16 @@ import mongoose from "mongoose";
 import * as Y from "yjs";
 import InterviewQuestion from "../models/interview/InterviewQuestion";
 import InterviewQuestionSelection from "../models/interview/InterviewQuestionSelection";
-import InterviewSession from "../models/interview/InterviewSession";
+import InterviewSession, {
+  type IInterviewQuestionRound,
+  type IInterviewSession,
+} from "../models/interview/InterviewSession";
 import type { SessionUser } from "../services/authToken.service";
 import { completeInterviewSession } from "../services/interview/interviewSessionService";
+import {
+  getInterviewRoundState,
+  getPointsForDifficulty,
+} from "../services/interview/interviewRoundService";
 
 type InterviewSocket = Socket & {
   data: Socket["data"] & {
@@ -111,6 +118,56 @@ function isParticipant(
   );
 }
 
+function isPeerPair(session: IInterviewSession) {
+  return session.mode === "PEER" && session.participants.length === 2;
+}
+
+function getActiveQuestionRound(session: IInterviewSession) {
+  return [...(session.questionRounds ?? [])]
+    .reverse()
+    .find((round) => round.status === "ACTIVE");
+}
+
+async function restoreLegacyQuestionRound(session: IInterviewSession) {
+  if (!isPeerPair(session) || (session.questionRounds?.length ?? 0) > 0) {
+    return false;
+  }
+
+  const selection = await InterviewQuestionSelection.findOne({
+    session: session._id,
+  })
+    .select("question")
+    .lean();
+  if (!selection) return false;
+
+  const migrated = await InterviewSession.findOneAndUpdate(
+    {
+      _id: session._id,
+      status: "LIVE",
+      $or: [
+        { questionRounds: { $size: 0 } },
+        { questionRounds: { $exists: false } },
+      ],
+    },
+    {
+      $push: {
+        questionRounds: {
+          question: selection.question,
+          roundNumber: 1,
+          solver: session.participants[0],
+          interviewer: session.participants[1],
+          status: "ACTIVE",
+          points: 0,
+          solvedAt: null,
+        },
+      },
+    },
+    { new: true },
+  );
+
+  return Boolean(migrated) || Boolean(selection);
+}
+
 export function registerInterviewSocket(io: Server) {
   io.on("connection", (rawSocket) => {
     const socket = rawSocket as InterviewSocket;
@@ -138,7 +195,7 @@ export function registerInterviewSocket(io: Server) {
         }
 
         try {
-          const session = await InterviewSession.findById(sessionId);
+          let session = await InterviewSession.findById(sessionId);
           if (!session || session.status !== "LIVE") {
             callback?.({
               success: false,
@@ -154,26 +211,48 @@ export function registerInterviewSocket(io: Server) {
             return;
           }
 
+          if (await restoreLegacyQuestionRound(session)) {
+            const refreshedSession = await InterviewSession.findById(sessionId);
+            if (refreshedSession) session = refreshedSession;
+          }
           const roomId = String(session._id);
           const existingRoomSockets = await io.in(roomId).fetchSockets();
           await socket.join(roomId);
           joinedInterviewRooms.add(roomId);
-          const selection = await InterviewQuestionSelection.findOne({
-            session: session._id,
-          })
-            .populate({
-              path: "question",
-              match: { isActive: true },
-              select:
-                "title subject difficulty description examples constraints tags functionName starterCode solutions testCases",
+          const roundState = getInterviewRoundState(session);
+          const activeRound = getActiveQuestionRound(session);
+          let selectedQuestion = activeRound
+            ? await InterviewQuestion.findOne({
+                _id: activeRound.question,
+                isActive: true,
+              })
+                .select(
+                  "title subject difficulty description examples constraints tags functionName starterCode solutions testCases",
+                )
+                .lean()
+            : null;
+          let selectedBy = activeRound
+            ? String(activeRound.interviewer)
+            : undefined;
+
+          if (!roundState) {
+            const selection = await InterviewQuestionSelection.findOne({
+              session: session._id,
             })
-            .lean();
-          const selectedQuestion =
-            selection?.question &&
-            typeof selection.question === "object" &&
-            "title" in selection.question
-              ? selection.question
+              .select("question selectedBy")
+              .lean();
+            selectedQuestion = selection
+              ? await InterviewQuestion.findOne({
+                  _id: selection.question,
+                  isActive: true,
+                })
+                  .select(
+                    "title subject difficulty description examples constraints tags functionName starterCode solutions testCases",
+                  )
+                  .lean()
               : null;
+            selectedBy = selection ? String(selection.selectedBy) : undefined;
+          }
           const participantIds = session.participants.map(String);
           const offererId = [...participantIds].sort()[0];
           callback?.({
@@ -186,11 +265,22 @@ export function registerInterviewSocket(io: Server) {
               ),
             ),
           });
+          socket.emit("interview:round-state", {
+            sessionId: roomId,
+            roundState,
+          });
           if (selectedQuestion) {
+            const questionPayload =
+              roundState && userId !== roundState.interviewerId
+                ? { ...selectedQuestion, solutions: [] }
+                : selectedQuestion;
             socket.emit("interview:question-selected", {
               sessionId: roomId,
-              question: selectedQuestion,
-              selectedBy: String(selection?.selectedBy),
+              question: questionPayload,
+              selectedBy,
+              roundNumber: roundState?.roundNumber,
+              solverId: roundState?.solverId,
+              interviewerId: roundState?.interviewerId,
               workspaceCode: session.workspaceCode ?? "",
               language: session.codeLanguage ?? "javascript",
             });
@@ -245,8 +335,8 @@ export function registerInterviewSocket(io: Server) {
       }
 
       try {
-        const session = await InterviewSession.findById(sessionId).select(
-          "participants status workspaceCode codeLanguage",
+        let session = await InterviewSession.findById(sessionId).select(
+          "participants status workspaceCode codeLanguage mode questionRounds",
         );
         if (!session || session.status !== "LIVE") {
           rejectSelection(
@@ -257,6 +347,21 @@ export function registerInterviewSocket(io: Server) {
         if (!isParticipant(session, userId)) {
           rejectSelection("You are not a participant in this interview");
           return;
+        }
+
+        const peerPair = isPeerPair(session);
+        const nextRound = peerPair
+          ? getInterviewRoundState(session)
+          : null;
+        if (peerPair) {
+          if (!nextRound || nextRound.status !== "WAITING") {
+            rejectSelection("Solve the current question before selecting another");
+            return;
+          }
+          if (userId !== nextRound.interviewerId) {
+            rejectSelection("Only the interviewer can choose the next question");
+            return;
+          }
         }
 
         const question = await InterviewQuestion.findOne({
@@ -271,49 +376,119 @@ export function registerInterviewSocket(io: Server) {
           rejectSelection("Question not found");
           return;
         }
+        if (
+          peerPair &&
+          (!question.functionName || !question.testCases?.length)
+        ) {
+          rejectSelection(
+            "This question cannot be scored because it has no built-in tests",
+          );
+          return;
+        }
+
+        if (peerPair && nextRound) {
+          const newRound: IInterviewQuestionRound = {
+            question: question._id,
+            roundNumber: nextRound.roundNumber,
+            solver: new mongoose.Types.ObjectId(nextRound.solverId),
+            interviewer: new mongoose.Types.ObjectId(nextRound.interviewerId),
+            status: "ACTIVE",
+            points: 0,
+            solvedAt: null,
+          };
+          const roundCount = session.questionRounds?.length ?? 0;
+          const roundFilter =
+            roundCount === 0
+              ? {
+                  $or: [
+                    { questionRounds: { $size: 0 } },
+                    { questionRounds: { $exists: false } },
+                  ],
+                }
+              : { questionRounds: { $size: roundCount } };
+          const updated = await InterviewSession.findOneAndUpdate(
+            {
+              _id: session._id,
+              status: "LIVE",
+              ...roundFilter,
+            },
+            {
+              $push: { questionRounds: newRound },
+              $set: { workspaceCode: "", codeLanguage: language },
+            },
+            { new: true },
+          );
+          if (!updated) {
+            rejectSelection("The interview round changed; refresh and try again");
+            return;
+          }
+          session = updated;
+        } else {
+          await Promise.all([
+            InterviewQuestionSelection.findOneAndUpdate(
+              { session: session._id },
+              {
+                $set: {
+                  session: session._id,
+                  question: question._id,
+                  selectedBy: userId,
+                },
+              },
+              {
+                upsert: true,
+                new: true,
+                runValidators: true,
+              },
+            ),
+            InterviewSession.updateOne(
+              { _id: session._id, status: "LIVE" },
+              { $set: { workspaceCode: "", codeLanguage: language } },
+            ),
+          ]);
+        }
 
         const doc = getInterviewDocument(
           sessionId,
-          session.workspaceCode ?? "",
+          "",
         );
         const sharedText = doc.getText("code");
         doc.transact(() => {
           if (sharedText.length > 0) sharedText.delete(0, sharedText.length);
         });
-        await Promise.all([
-          InterviewQuestionSelection.findOneAndUpdate(
-            { session: session._id },
-            {
-              $set: {
-                session: session._id,
-                question: question._id,
-                selectedBy: userId,
-              },
-            },
-            {
-              upsert: true,
-              new: true,
-              runValidators: true,
-            },
-          ),
-          InterviewSession.updateOne(
-            { _id: session._id, status: "LIVE" },
-            {
-              $set: {
-                workspaceCode: sharedText.toString(),
-                codeLanguage: language,
-              },
-            },
-          ),
-        ]);
-
-        io.to(sessionId).emit("interview:question-selected", {
-          sessionId,
-          question,
-          selectedBy: userId,
-          language,
-          workspaceCode: "",
-        });
+        if (peerPair) {
+          const roundState = getInterviewRoundState(session);
+          const roomSockets = await io.in(sessionId).fetchSockets();
+          for (const roomSocket of roomSockets) {
+            const participantId = String(
+              roomSocket.data.sessionUser?.id ?? "",
+            );
+            roomSocket.emit("interview:question-selected", {
+              sessionId,
+              question:
+                participantId === roundState?.interviewerId
+                  ? question
+                  : { ...question, solutions: [] },
+              selectedBy: userId,
+              roundNumber: roundState?.roundNumber,
+              solverId: roundState?.solverId,
+              interviewerId: roundState?.interviewerId,
+              language,
+              workspaceCode: "",
+            });
+          }
+          io.to(sessionId).emit("interview:round-state", {
+            sessionId,
+            roundState,
+          });
+        } else {
+          io.to(sessionId).emit("interview:question-selected", {
+            sessionId,
+            question,
+            selectedBy: userId,
+            language,
+            workspaceCode: "",
+          });
+        }
         io.to(sessionId).emit("interview:language-selected", {
           sessionId,
           language,
@@ -322,6 +497,101 @@ export function registerInterviewSocket(io: Server) {
       } catch (error) {
         console.error("Question selection error:", error);
         rejectSelection("Unable to select question");
+      }
+    });
+
+    socket.on("interview:question-solved", async (data: unknown) => {
+      const sessionId = getSessionId(data);
+      const questionId = getQuestionId(data);
+      const userId = socket.data.sessionUser?.id;
+      const rejectSolve = (message: string) => {
+        socket.emit("interview:question-error", { message });
+      };
+
+      if (!sessionId || !questionId || !userId) {
+        rejectSolve("Invalid interview session or question");
+        return;
+      }
+      if (
+        !joinedInterviewRooms.has(sessionId) ||
+        !socket.rooms.has(sessionId)
+      ) {
+        rejectSolve("Join the interview room before submitting a solution");
+        return;
+      }
+
+      try {
+        const session = await InterviewSession.findOne({
+          _id: sessionId,
+          status: "LIVE",
+          participants: userId,
+        }).select("mode participants questionRounds");
+        if (!session || !isPeerPair(session)) {
+          rejectSolve("Scoring is only available in a two-person peer interview");
+          return;
+        }
+
+        const activeRound = getActiveQuestionRound(session);
+        if (
+          !activeRound ||
+          String(activeRound.question) !== questionId ||
+          String(activeRound.solver) !== userId
+        ) {
+          rejectSolve("Only the assigned solver can complete the active question");
+          return;
+        }
+
+        const question = await InterviewQuestion.findOne({
+          _id: questionId,
+          isActive: true,
+        }).select("difficulty");
+        if (!question) {
+          rejectSolve("The active interview question is no longer available");
+          return;
+        }
+
+        const points = getPointsForDifficulty(question.difficulty);
+        const result = await InterviewSession.updateOne(
+          {
+            _id: session._id,
+            status: "LIVE",
+            questionRounds: {
+              $elemMatch: {
+                roundNumber: activeRound.roundNumber,
+                question: activeRound.question,
+                solver: userId,
+                status: "ACTIVE",
+              },
+            },
+          },
+          {
+            $set: {
+              "questionRounds.$.status": "SOLVED",
+              "questionRounds.$.points": points,
+              "questionRounds.$.solvedAt": new Date(),
+            },
+          },
+        );
+        if (result.modifiedCount !== 1) {
+          rejectSolve("This question was already completed or is no longer active");
+          return;
+        }
+
+        const updatedSession = await InterviewSession.findById(session._id).select(
+          "mode participants questionRounds",
+        );
+        if (!updatedSession) {
+          rejectSolve("Could not reload the updated interview score");
+          return;
+        }
+
+        io.to(sessionId).emit("interview:round-state", {
+          sessionId,
+          roundState: getInterviewRoundState(updatedSession),
+        });
+      } catch (error) {
+        console.error("Could not score the completed interview question:", error);
+        rejectSolve("Could not record the completed question");
       }
     });
 
@@ -340,17 +610,32 @@ export function registerInterviewSocket(io: Server) {
       }
 
       try {
-        const session = await InterviewSession.findOneAndUpdate(
-          { _id: sessionId, status: "LIVE", participants: userId },
-          { $set: { codeLanguage: language } },
-          { new: true },
-        ).select("_id");
+        const session = await InterviewSession.findOne({
+          _id: sessionId,
+          status: "LIVE",
+          participants: userId,
+        }).select("mode participants questionRounds");
         if (!session) {
           socket.emit("interview:workspace-error", {
             message: "Only an interview participant can change the language while the session is live",
           });
           return;
         }
+        const activeRound = getActiveQuestionRound(session);
+        if (
+          isPeerPair(session) &&
+          (!activeRound || String(activeRound.solver) !== userId)
+        ) {
+          socket.emit("interview:workspace-error", {
+            message: "Only the current solver can change the programming language",
+          });
+          return;
+        }
+
+        await InterviewSession.updateOne(
+          { _id: session._id, status: "LIVE" },
+          { $set: { codeLanguage: language } },
+        );
 
         io.to(sessionId).emit("interview:language-selected", {
           sessionId,
@@ -399,6 +684,58 @@ export function registerInterviewSocket(io: Server) {
       }
     });
 
+    socket.on("interview:awareness-sync-request", (data: unknown) => {
+      const sessionId = getSessionId(data);
+      const userId = socket.data.sessionUser?.id;
+      if (
+        !sessionId ||
+        !userId ||
+        !joinedInterviewRooms.has(sessionId) ||
+        !socket.rooms.has(sessionId)
+      ) {
+        return;
+      }
+
+      socket.to(sessionId).emit("interview:awareness-sync-request", {
+        sessionId,
+      });
+    });
+
+    socket.on("interview:awareness-update", (data: unknown) => {
+      const sessionId = getSessionId(data);
+      const userId = socket.data.sessionUser?.id;
+      const update =
+        typeof data === "object" &&
+        data !== null &&
+        "update" in data &&
+        Array.isArray(data.update)
+          ? data.update
+          : null;
+      if (
+        !sessionId ||
+        !userId ||
+        !joinedInterviewRooms.has(sessionId) ||
+        !socket.rooms.has(sessionId) ||
+        !update ||
+        update.length === 0 ||
+        update.length > 100000 ||
+        !update.every(
+          (byte) =>
+            typeof byte === "number" &&
+            Number.isInteger(byte) &&
+            byte >= 0 &&
+            byte <= 255,
+        )
+      ) {
+        return;
+      }
+
+      socket.to(sessionId).emit("interview:awareness-update", {
+        sessionId,
+        update,
+      });
+    });
+
     socket.on("interview:code-update", async (data: unknown) => {
       const sessionId = getSessionId(data);
       const userId = socket.data.sessionUser?.id;
@@ -425,16 +762,21 @@ export function registerInterviewSocket(io: Server) {
       }
 
       try {
-        const session = await InterviewSession.findOne(
-          {
-            _id: sessionId,
-            status: "LIVE",
-            participants: userId,
-          },
-        ).select("workspaceCode");
+        const session = await InterviewSession.findOne({
+          _id: sessionId,
+          status: "LIVE",
+          participants: userId,
+        }).select("workspaceCode mode participants questionRounds");
         if (!session) {
           socket.emit("interview:workspace-error", {
             message: "Interview is no longer live",
+          });
+          return;
+        }
+        const activeRound = getActiveQuestionRound(session);
+        if (isPeerPair(session) && !activeRound) {
+          socket.emit("interview:workspace-error", {
+            message: "Wait for an active question before editing the interview code",
           });
           return;
         }

@@ -29,11 +29,18 @@ export function isInterviewQuestionDifficulty(
 export async function getInterviewQuestions(
   subject: InterviewSubject,
   difficulty?: InterviewQuestionDifficulty,
+  requireBuiltInTests = false,
 ) {
   const filter = {
     subject,
     isActive: true,
     ...(difficulty ? { difficulty } : {}),
+    ...(requireBuiltInTests
+      ? {
+          functionName: { $type: "string", $ne: "" },
+          "testCases.0": { $exists: true },
+        }
+      : {}),
   };
 
   return InterviewQuestion.find(filter)

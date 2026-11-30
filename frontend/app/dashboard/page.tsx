@@ -97,6 +97,11 @@ type InterviewHistoryItem = {
   startedAt: string | null;
   completedAt: string | null;
   durationMinutes: number | null;
+  scores: {
+    participant: "You" | "Partner";
+    points: number;
+    solvedCount: number;
+  }[];
   feedbackSubmitted: boolean;
   receivedFeedback: {
     rating: number;
@@ -106,6 +111,17 @@ type InterviewHistoryItem = {
     createdAt: string;
   } | null;
 };
+
+function getInterviewHistoryTimestamp(item: InterviewHistoryItem) {
+  const date =
+    item.completedAt ??
+    item.startedAt ??
+    item.slotStartsAt ??
+    item.scheduledAt ??
+    item.registeredAt;
+  const timestamp = date ? Date.parse(date) : 0;
+  return Number.isFinite(timestamp) ? timestamp : 0;
+}
 
 const interviewSubjects: { value: InterviewSubject; label: string }[] = [
   { value: "DSA", label: "Data Structures & Algorithms" },
@@ -129,6 +145,7 @@ export default function DashboardPage() {
   const [registrations, setRegistrations] = useState<InterviewRegistration[]>([]);
   const [sessions, setSessions] = useState<DashboardInterviewSession[]>([]);
   const [interviewHistory, setInterviewHistory] = useState<InterviewHistoryItem[]>([]);
+  const [visibleHistoryCount, setVisibleHistoryCount] = useState(5);
   const [completedPeerSlotIds, setCompletedPeerSlotIds] = useState<string[]>([]);
   const [interviewsLoading, setInterviewsLoading] = useState(false);
   const [interviewsError, setInterviewsError] = useState("");
@@ -136,6 +153,14 @@ export default function DashboardPage() {
   const [interviewDifficulty, setInterviewDifficulty] =
     useState<InterviewDifficulty>("MEDIUM");
   const [currentTime, setCurrentTime] = useState(() => Date.now());
+  const sortedInterviewHistory = [...interviewHistory].sort(
+    (left, right) =>
+      getInterviewHistoryTimestamp(right) - getInterviewHistoryTimestamp(left),
+  );
+  const visibleInterviewHistory = sortedInterviewHistory.slice(
+    0,
+    visibleHistoryCount,
+  );
 
   useEffect(() => {
     let active = true;
@@ -932,13 +957,14 @@ export default function DashboardPage() {
                 Full history
               </Link>
             </div>
-            {interviewHistory.length === 0 ? (
+            {sortedInterviewHistory.length === 0 ? (
               <p className="mt-4 rounded-xl border border-white/[0.08] bg-[#0f131d] p-4 text-sm text-slate-400">
                 Your interview bookings and results will appear here.
               </p>
             ) : (
-              <ul className="mt-4 space-y-3">
-                {interviewHistory.map((item) => {
+              <>
+                <ul className="mt-4 space-y-3">
+                  {visibleInterviewHistory.map((item) => {
                   const interviewTime =
                     item.startedAt ??
                     item.slotStartsAt ??
@@ -996,6 +1022,23 @@ export default function DashboardPage() {
                         )}
                       </div>
                       <div className="mt-4 border-t border-white/[0.07] pt-3">
+                        {item.scores.length > 0 && (
+                          <div className="mb-3 grid grid-cols-2 gap-2">
+                            {item.scores.map((score) => (
+                              <div
+                                key={score.participant}
+                                className="rounded-lg bg-slate-900 px-3 py-2 text-sm"
+                              >
+                                <span className="text-slate-400">
+                                  {score.participant} · {score.solvedCount} solved
+                                </span>
+                                <p className="font-semibold text-emerald-300">
+                                  {score.points} points
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                         {item.receivedFeedback ? (
                           <div className="text-sm text-slate-300">
                             <p className="inline-flex items-center gap-1.5 font-medium text-amber-200">
@@ -1030,8 +1073,29 @@ export default function DashboardPage() {
                       </div>
                     </li>
                   );
-                })}
-              </ul>
+                  })}
+                </ul>
+                {visibleHistoryCount < sortedInterviewHistory.length && (
+                  <div className="mt-4 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVisibleHistoryCount((count) =>
+                          Math.min(count + 5, sortedInterviewHistory.length),
+                        )
+                      }
+                      className="rounded-lg border border-white/10 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700"
+                    >
+                      Show{" "}
+                      {Math.min(
+                        5,
+                        sortedInterviewHistory.length - visibleHistoryCount,
+                      )}{" "}
+                      more
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </section>
           </section>

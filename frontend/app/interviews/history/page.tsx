@@ -9,6 +9,11 @@ type HistoryItem = {
   subject: string;
   startedAt: string | null;
   completedAt: string | null;
+  scores: {
+    participant: "You" | "Partner";
+    points: number;
+    solvedCount: number;
+  }[];
   receivedFeedback: {
     rating: number;
     communication: number;
@@ -105,6 +110,24 @@ export default function InterviewHistoryPage() {
                     ? new Date(item.completedAt).toLocaleString()
                     : "Date unavailable"}
                 </p>
+
+                {item.scores.length > 0 && (
+                    <div className="mt-4 grid grid-cols-2 gap-3">
+                      {item.scores.map((score) => (
+                        <div
+                          key={score.participant}
+                          className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-3"
+                        >
+                          <p className="text-sm text-slate-400">
+                            {score.participant} · {score.solvedCount} solved
+                          </p>
+                          <p className="mt-1 font-semibold text-emerald-300">
+                            {score.points} points
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                )}
 
                 <div className="mt-4 border-t border-slate-700 pt-4">
                   <h3 className="mb-2 font-medium">Feedback received</h3>
