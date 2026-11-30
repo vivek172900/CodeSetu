@@ -5,6 +5,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import Link from "next/link";
@@ -13,6 +14,7 @@ import { io, type Socket } from "socket.io-client";
 import { API_BASE_URL } from "@/app/lib/auth";
 import InterviewQuestionPanel, {
   type InterviewQuestion,
+  type InterviewRoundState,
 } from "./InterviewQuestionPanel";
 
 type SessionStatus =
@@ -34,6 +36,7 @@ type RoomDetails = {
   startsAt: string | null;
   endsAt: string | null;
   participants: string[];
+  roundState: InterviewRoundState | null;
   maxDurationMinutes: number;
 };
 
@@ -81,6 +84,7 @@ export default function InterviewRoom({
   sessionId: string;
 }) {
   const router = useRouter();
+  const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoContainerRef = useRef<HTMLDivElement>(null);
   const dragOriginRef = useRef<{
@@ -104,12 +108,16 @@ export default function InterviewRoom({
   const joinedRoomRef = useRef(false);
 
   const [room, setRoom] = useState<RoomDetails | null>(null);
+  const [currentUserId, setCurrentUserId] = useState("");
+  const [roundState, setRoundState] = useState<InterviewRoundState | null>(null);
   const [questionSocket, setQuestionSocket] = useState<Socket | null>(null);
   const [selectedQuestion, setSelectedQuestion] =
     useState<InterviewQuestion | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
+  const [preparingDevices, setPreparingDevices] = useState(false);
+  const [devicesReady, setDevicesReady] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [socketConnected, setSocketConnected] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -123,6 +131,9 @@ export default function InterviewRoom({
   const [adminPreview, setAdminPreview] = useState(false);
   const [adminCheckComplete, setAdminCheckComplete] = useState(false);
   const [remoteVideoOffset, setRemoteVideoOffset] = useState({ x: 0, y: 0 });
+  const [pendingNavigation, setPendingNavigation] = useState<string | null>(null);
+  const isInterviewActive =
+    started || (room?.status === "LIVE" && !sessionEnded);
 
   const stopMediaAndPeer = useCallback(() => {
     peerRef.current?.close();
@@ -308,7 +319,7 @@ export default function InterviewRoom({
           sessionResponse.json(),
           roomResponse.json(),
         ])) as [
-          { user?: { email?: string } },
+          { user?: { id?: string; email?: string } },
           { room: RoomDetails },
         ];
         if (disposed) return;
@@ -316,8 +327,10 @@ export default function InterviewRoom({
           sessionData.user?.email?.trim().toLowerCase() ===
           "vivek.pandit316@gmail.com";
         setAdminPreview(isAdmin);
+        setCurrentUserId(sessionData.user?.id ?? "");
         setAdminCheckComplete(true);
         setRoom(data.room);
+        setRoundState(data.room.roundState);
         if (data.room.status === "LIVE" && data.room.endsAt) {
           const serverEndTime = new Date(data.room.endsAt).getTime();
           if (Number.isFinite(serverEndTime)) {
@@ -354,6 +367,19 @@ export default function InterviewRoom({
           (event: { sessionId: string; question: InterviewQuestion }) => {
             if (event.sessionId !== sessionId) return;
             setSelectedQuestion(event.question);
+          },
+        );
+        socket.on(
+          "interview:round-state",
+          (event: {
+            sessionId: string;
+            roundState: InterviewRoundState | null;
+          }) => {
+            if (event.sessionId !== sessionId) return;
+            setRoundState(event.roundState);
+            if (event.roundState?.status === "WAITING") {
+              setSelectedQuestion(null);
+            }
           },
         );
         socket.on(
@@ -447,6 +473,18 @@ export default function InterviewRoom({
   ]);
 
   useEffect(() => {
+    if (!isInterviewActive) return;
+
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
+  }, [isInterviewActive]);
+
+  useEffect(() => {
     if (
       !room ||
       window.location.hash !== "#interview-question-heading" ||
@@ -491,22 +529,44 @@ export default function InterviewRoom({
     }
   }, [adminCheckComplete, adminPreview, room?.mode, room?.status, router, sessionId]);
 
-  async function startInterview() {
-    if (starting || startedRef.current) return;
+  async function prepareDevices() {
+    if (preparingDevices || localStreamRef.current) return;
 
-    setStarting(true);
+    setPreparingDevices(true);
     setError("");
-    let stream: MediaStream | null = null;
 
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error("Camera and microphone access requires HTTPS or localhost.");
       }
 
-      stream = await navigator.mediaDevices.getUserMedia({
+      const stream = await navigator.mediaDevices.getUserMedia({
         video: true,
         audio: true,
       });
+      localStreamRef.current = stream;
+      if (localVideoRef.current) {
+        localVideoRef.current.srcObject = stream;
+      }
+      setDevicesReady(true);
+    } catch (deviceError) {
+      setError(getErrorMessage(deviceError, "Could not access your camera or microphone"));
+    } finally {
+      setPreparingDevices(false);
+    }
+  }
+
+  async function startInterview() {
+    if (starting || startedRef.current) return;
+
+    setStarting(true);
+    setError("");
+
+    try {
+      const stream = localStreamRef.current;
+      if (!stream) {
+        throw new Error("Enable your camera and microphone before joining.");
+      }
       const response = await fetch(
         `${API_BASE_URL}/api/interviews/sessions/${sessionId}/start`,
         {
@@ -549,7 +609,6 @@ export default function InterviewRoom({
       );
       joinInterviewRoom();
     } catch (startError) {
-      stream?.getTracks().forEach((track) => track.stop());
       setError(getErrorMessage(startError, "Could not start camera or microphone"));
     } finally {
       setStarting(false);
@@ -619,7 +678,34 @@ export default function InterviewRoom({
     setCameraEnabled(nextEnabled);
   }
 
-  async function leaveInterview() {
+  function requestNavigation(path: string) {
+    if (isInterviewActive) {
+      setPendingNavigation(path);
+      return;
+    }
+    router.push(path);
+  }
+
+  function handleNavigationClick(
+    event: ReactMouseEvent<HTMLAnchorElement>,
+    path: string,
+  ) {
+    if (!isInterviewActive) return;
+    event.preventDefault();
+    setPendingNavigation(path);
+  }
+
+  async function endInterviewAndNavigate() {
+    if (!pendingNavigation) return;
+    const path = pendingNavigation;
+    const completed = await leaveInterview();
+    if (completed) {
+      setPendingNavigation(null);
+      router.push(path);
+    }
+  }
+
+  async function leaveInterview(): Promise<boolean> {
     setLeaving(true);
     setError("");
 
@@ -676,9 +762,11 @@ export default function InterviewRoom({
       setRoom((current) =>
         current ? { ...current, status: "COMPLETED" } : current,
       );
+      return true;
     } catch (leaveError) {
       setError(getErrorMessage(leaveError, "Could not leave interview"));
       setLeaving(false);
+      return false;
     }
 
     async function completeSessionWithHttp() {
@@ -729,14 +817,22 @@ export default function InterviewRoom({
     sessionEnded ||
     room.status === "COMPLETED" ||
     room.status === "CANCELLED";
+  const showJoinLobby = !started && !sessionIsOver;
 
   return (
     <main className="min-h-screen bg-[#1e1e1e] p-2 text-white xl:h-dvh xl:overflow-hidden">
-      <div className="flex min-h-[calc(100vh-1rem)] flex-col xl:h-full xl:min-h-0">
+      <div
+        aria-hidden={showJoinLobby}
+        inert={showJoinLobby}
+        className={`flex min-h-[calc(100vh-1rem)] flex-col transition-[filter] duration-300 xl:h-full xl:min-h-0 ${
+          showJoinLobby ? "pointer-events-none select-none blur-sm brightness-50" : ""
+        }`}
+      >
         <header className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-700 bg-[#252526] px-3 py-2">
           <div className="flex min-w-0 items-center gap-3">
             <Link
               href="/dashboard"
+              onClick={(event) => handleNavigationClick(event, "/dashboard")}
               className="rounded-md px-2 py-1 text-sm text-slate-300 hover:bg-slate-700 hover:text-white"
             >
               ← Dashboard
@@ -753,9 +849,57 @@ export default function InterviewRoom({
               </p>
             </div>
           </div>
+          {room.mode === "PEER" &&
+            started &&
+            !sessionIsOver &&
+            roundState &&
+            (currentUserId === roundState.solverId ||
+              currentUserId === roundState.interviewerId) && (
+              <div className="order-3 flex w-full min-w-0 justify-center md:order-none md:flex-1 md:px-4">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={`flex max-w-xl items-center gap-3 rounded-lg border px-4 py-2 ${
+                    currentUserId === roundState.solverId
+                      ? "border-blue-400/30 bg-blue-400/10"
+                      : "border-violet-400/30 bg-violet-400/10"
+                  }`}
+                >
+                  <span
+                    className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                      currentUserId === roundState.solverId
+                        ? "bg-blue-300"
+                        : "bg-violet-300"
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-white">
+                      {currentUserId === roundState.solverId
+                        ? roundState.status === "ACTIVE"
+                          ? "Your turn to solve"
+                          : "You should solve the next question"
+                        : "You are the interviewer"}
+                    </p>
+                    <p className="truncate text-xs text-slate-300">
+                      {roundState.status === "WAITING"
+                        ? currentUserId === roundState.solverId
+                          ? "Wait for your interviewer to choose a question."
+                          : "Choose a question for your partner to solve."
+                        : currentUserId === roundState.solverId
+                          ? "Solve the selected problem and pass all built-in tests."
+                          : "Guide your partner as they solve the problem."}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           <div className="flex flex-wrap items-center justify-end gap-2">
             <Link
               href="/interviews/history"
+              onClick={(event) =>
+                handleNavigationClick(event, "/interviews/history")
+              }
               className="rounded-md px-2 py-1 text-xs text-slate-400 hover:bg-slate-700 hover:text-white"
             >
               History
@@ -835,15 +979,6 @@ export default function InterviewRoom({
           </div>
         </header>
 
-        {error && (
-          <p
-            role="alert"
-            className="mb-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-200"
-          >
-            {error}
-          </p>
-        )}
-
         {sessionIsOver &&
           !(room.mode === "PEER" && room.status === "COMPLETED") && (
             <section className="mb-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-700 bg-[#252526] px-4 py-3">
@@ -903,10 +1038,217 @@ export default function InterviewRoom({
           }
           socket={questionSocket}
           initialSelectedQuestion={selectedQuestion}
+          currentUserId={currentUserId}
+          peerInterview={
+            room.mode === "PEER" && room.participants.length === 2
+          }
+          roundState={roundState}
           disabled={sessionIsOver || room.status !== "LIVE"}
           previewMode={adminPreview && room.status === "COMPLETED"}
         />
       </div>
+      {showJoinLobby && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/70 p-4 backdrop-blur-md">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="join-lobby-title"
+            className="my-auto w-full max-w-3xl overflow-hidden rounded-2xl border border-slate-700 bg-[#17191f] shadow-2xl shadow-black/50"
+          >
+            <div className="border-b border-slate-700 px-6 py-5 sm:px-8">
+              <p className="text-sm font-medium uppercase tracking-[0.18em] text-emerald-300">
+                You’re almost there
+              </p>
+              <h2 id="join-lobby-title" className="mt-2 text-2xl font-semibold">
+                {room.status === "LIVE" && room.startsAt
+                  ? "Your interview is still in progress"
+                  : "Get ready for your interview"}
+              </h2>
+              <p className="mt-2 text-sm text-slate-300">
+                {room.status === "LIVE" && room.startsAt
+                  ? "Check your camera and microphone, then rejoin. Your session and remaining time are preserved."
+                  : "Check your camera and microphone, then join to open the interview workspace."}
+              </p>
+            </div>
+
+            <div className="grid gap-6 p-6 sm:grid-cols-[1.2fr_1fr] sm:p-8">
+              <div className="overflow-hidden rounded-xl border border-slate-700 bg-black">
+                <div className="flex items-center justify-between bg-slate-800 px-4 py-2 text-sm">
+                  <span>Your camera preview</span>
+                  <span className={devicesReady ? "text-emerald-300" : "text-slate-400"}>
+                    {devicesReady ? "Ready" : "Not enabled"}
+                  </span>
+                </div>
+                <div className="relative aspect-video">
+                  <video
+                    ref={localVideoRef}
+                    autoPlay
+                    muted
+                    playsInline
+                    aria-label="Your camera preview"
+                    className={`h-full w-full object-cover ${
+                      cameraEnabled && devicesReady ? "" : "hidden"
+                    }`}
+                  />
+                  {(!cameraEnabled || !devicesReady) && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-900 text-slate-300">
+                      <span className="text-3xl" aria-hidden="true">◉</span>
+                      <span className="text-sm">
+                        {devicesReady ? "Camera is off" : "Camera preview will appear here"}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col justify-center">
+                <h3 className="font-medium">Before you join</h3>
+                <ul className="mt-3 space-y-2 text-sm text-slate-300">
+                  <li>• Allow camera and microphone access in your browser.</li>
+                  <li>• Check that your microphone and camera are set the way you want.</li>
+                  <li>• Keep this page open while you interview.</li>
+                </ul>
+                {room.mode === "PEER" && room.participants.length === 2 && (
+                  <div className="mt-5 rounded-xl border border-blue-400/20 bg-blue-400/5 p-4">
+                    <h4 className="font-semibold text-blue-200">
+                      Interview rules and points
+                    </h4>
+                    <ul className="mt-2 space-y-2 text-sm leading-5 text-slate-300">
+                      <li>Participant 1 solves the first question; participant 2 interviews and selects it.</li>
+                      <li>Roles switch after the solver passes all built-in tests. Both participants can edit the shared code with colored cursors; the solver changes language and runs tests.</li>
+                      <li>Earn 1 point for Easy, 3 for Medium, and 5 for Hard questions. Scores appear during the interview and in feedback.</li>
+                    </ul>
+                  </div>
+                )}
+
+                {devicesReady ? (
+                  <div className="mt-5 grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={toggleMic}
+                      aria-pressed={!micEnabled}
+                      className={`rounded-lg border px-3 py-2.5 text-sm font-medium transition ${
+                        micEnabled
+                          ? "border-slate-600 bg-slate-800 hover:bg-slate-700"
+                          : "border-amber-500/50 bg-amber-500/10 text-amber-200"
+                      }`}
+                    >
+                      {micEnabled ? "Mute microphone" : "Unmute microphone"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={toggleCamera}
+                      aria-pressed={!cameraEnabled}
+                      className={`rounded-lg border px-3 py-2.5 text-sm font-medium transition ${
+                        cameraEnabled
+                          ? "border-slate-600 bg-slate-800 hover:bg-slate-700"
+                          : "border-amber-500/50 bg-amber-500/10 text-amber-200"
+                      }`}
+                    >
+                      {cameraEnabled ? "Turn camera off" : "Turn camera on"}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void prepareDevices()}
+                    disabled={preparingDevices}
+                    className="mt-5 rounded-lg border border-slate-600 bg-slate-800 px-4 py-2.5 text-sm font-medium hover:bg-slate-700 disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {preparingDevices ? "Checking devices..." : "Enable camera & microphone"}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col-reverse gap-3 border-t border-slate-700 bg-slate-900/60 px-6 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-8">
+              <button
+                type="button"
+                onClick={() => requestNavigation("/dashboard")}
+                className="rounded-lg px-4 py-2 text-sm text-slate-300 hover:bg-slate-800 hover:text-white"
+              >
+                Back to dashboard
+              </button>
+              <div className="flex flex-col gap-2 sm:items-end">
+                <p className="text-xs text-slate-400">
+                  {room.status === "LIVE" && room.startsAt
+                    ? "The timer continues while you are disconnected."
+                    : "Your interview timer starts when you join."}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void startInterview()}
+                  disabled={!devicesReady || starting}
+                  className="rounded-lg bg-emerald-600 px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-emerald-950/40 transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {starting
+                    ? "Joining..."
+                    : room.status === "LIVE"
+                      ? room.startsAt
+                        ? "Rejoin Interview"
+                        : "Join Interview"
+                      : "Start Interview"}
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+      {pendingNavigation && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+          <section
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="end-before-leaving-title"
+            aria-describedby="end-before-leaving-description"
+            className="w-full max-w-md rounded-2xl border border-slate-700 bg-[#17191f] p-6 shadow-2xl"
+          >
+            <h2 id="end-before-leaving-title" className="text-lg font-semibold">
+              End the interview before leaving?
+            </h2>
+            <p
+              id="end-before-leaving-description"
+              className="mt-2 text-sm text-slate-300"
+            >
+              This interview is still active. Ending it will complete the session;
+              reloading the page keeps it available to rejoin.
+            </p>
+            <div className="mt-6 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setPendingNavigation(null)}
+                disabled={leaving}
+                className="rounded-lg px-4 py-2 text-sm text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+              >
+                Stay in interview
+              </button>
+              <button
+                type="button"
+                onClick={() => void endInterviewAndNavigate()}
+                disabled={leaving}
+                className="rounded-lg bg-red-700 px-4 py-2 text-sm font-medium hover:bg-red-600 disabled:cursor-wait disabled:opacity-60"
+              >
+                {leaving ? "Ending..." : "End interview & leave"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+      {error && (
+        <div
+          role="alert"
+          className="fixed bottom-24 left-5 z-[80] flex max-w-md items-start gap-4 rounded-xl border border-red-400/40 bg-red-950/95 px-4 py-3 text-sm text-red-100 shadow-2xl shadow-black/50"
+        >
+          <p className="flex-1">{error}</p>
+          <button
+            type="button"
+            onClick={() => setError("")}
+            className="shrink-0 rounded px-2 py-1 text-xs font-medium text-red-200 hover:bg-red-900"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
     </main>
   );
 }

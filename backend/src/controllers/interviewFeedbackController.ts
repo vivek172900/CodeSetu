@@ -6,6 +6,7 @@ import InterviewSession from "../models/interview/InterviewSession";
 import InterviewSlot from "../models/interview/InterviewSlot";
 import type { SessionUser } from "../services/authToken.service";
 import { submitInterviewFeedback } from "../services/interview/interviewFeedbackService";
+import { getInterviewRoundState } from "../services/interview/interviewRoundService";
 
 type InterviewHistoryRecord = {
   sessionId: string;
@@ -21,6 +22,11 @@ type InterviewHistoryRecord = {
   startedAt: Date | null;
   completedAt: Date | null;
   durationMinutes: number | null;
+  scores: {
+    participant: "You" | "Partner";
+    points: number;
+    solvedCount: number;
+  }[];
   feedbackSubmitted: boolean;
   receivedFeedback: {
     rating: number;
@@ -144,7 +150,7 @@ export async function getInterviewHistory(_req: Request, res: Response) {
     const [sessions, registrations] = await Promise.all([
       InterviewSession.find({ participants: userId })
         .select(
-          "slotId subject mode difficulty status scheduledAt startedAt endedAt completedAt durationMinutes participants",
+          "slotId subject mode difficulty status scheduledAt startedAt endedAt completedAt durationMinutes participants questionRounds",
         )
         .sort({ completedAt: -1, startedAt: -1, scheduledAt: -1 })
         .lean(),
@@ -213,6 +219,7 @@ export async function getInterviewHistory(_req: Request, res: Response) {
               ),
             )
           : null;
+      const roundState = getInterviewRoundState(session);
 
       return {
         sessionId: String(session._id),
@@ -230,6 +237,12 @@ export async function getInterviewHistory(_req: Request, res: Response) {
         startedAt: session.startedAt,
         completedAt: session.completedAt,
         durationMinutes: elapsedMinutes,
+        scores:
+          roundState?.scores.map((score) => ({
+            participant: score.userId === userId ? "You" : "Partner",
+            points: score.points,
+            solvedCount: score.solvedCount,
+          })) ?? [],
         feedbackSubmitted: submittedFeedbackSessionIds.has(
           String(session._id),
         ),
@@ -264,6 +277,7 @@ export async function getInterviewHistory(_req: Request, res: Response) {
         startedAt: null,
         completedAt: null,
         durationMinutes: null,
+        scores: [],
         feedbackSubmitted: false,
         receivedFeedback: null,
       });

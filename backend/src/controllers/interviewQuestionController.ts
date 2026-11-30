@@ -1,6 +1,8 @@
 import { Request, Response } from "express";
 import mongoose from "mongoose";
 import InterviewQuestion from "../models/interview/InterviewQuestion";
+import InterviewSession from "../models/interview/InterviewSession";
+import type { SessionUser } from "../services/authToken.service";
 import {
   getInterviewQuestions,
   isInterviewQuestionDifficulty,
@@ -8,6 +10,7 @@ import {
   type InterviewQuestionDifficulty,
 } from "../services/interview/interviewQuestionService";
 import { calculateOptimalExpectedResult } from "../services/interview/interviewExpectedResultService";
+import { getInterviewRoundState } from "../services/interview/interviewRoundService";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -39,10 +42,59 @@ export async function listInterviewQuestions(req: Request, res: Response) {
     difficulty = normalizedDifficulty;
   }
 
-  try {
-    const questions = await getInterviewQuestions(subject, difficulty);
+  const rawSessionId = req.query.sessionId;
+  if (
+    rawSessionId !== undefined &&
+    (typeof rawSessionId !== "string" ||
+      !mongoose.Types.ObjectId.isValid(rawSessionId))
+  ) {
+    return res.status(400).json({ message: "Invalid interview session ID" });
+  }
 
-    return res.status(200).json({ success: true, questions });
+  try {
+    const user = res.locals.sessionUser as SessionUser | undefined;
+    let canViewSolutions = false;
+    let peerScoredInterview = false;
+
+    if (typeof rawSessionId === "string" && user?.id) {
+      const session = await InterviewSession.findById(rawSessionId).select(
+        "participants mode questionRounds",
+      );
+      if (session) {
+        peerScoredInterview =
+          session.mode === "PEER" && session.participants.length === 2;
+        const isParticipant = session.participants.some(
+          (participant) => String(participant) === user.id,
+        );
+        const isAdminPreview =
+          user.email.trim().toLowerCase() === "vivek.pandit316@gmail.com";
+        const roundState = getInterviewRoundState(session);
+        canViewSolutions =
+          isAdminPreview ||
+          (isParticipant &&
+            (session.mode !== "PEER" ||
+              session.participants.length !== 2 ||
+              user.id === roundState?.interviewerId));
+      }
+    }
+
+    const questions = await getInterviewQuestions(
+      subject,
+      difficulty,
+      peerScoredInterview,
+    );
+    const visibleQuestions = canViewSolutions
+      ? questions
+      : questions.map((question) => {
+          const { solutions, ...safeQuestion } = question;
+          void solutions;
+          return safeQuestion;
+        });
+
+    return res.status(200).json({
+      success: true,
+      questions: visibleQuestions,
+    });
   } catch (error) {
     console.error("Question list error:", error);
     return res.status(500).json({

@@ -13,7 +13,7 @@ export const DAILY_INTERVIEW_SCHEDULE: ReadonlyArray<{
   {
     subject: "DSA",
     mode: "PEER",
-    times: ["14:30", "18:30", "20:30"],
+    times: ["14:30", "18:30", "20:30", "23:29","00:02", "00:15", "00:30"],
   },
   {
     subject: "SQL",
